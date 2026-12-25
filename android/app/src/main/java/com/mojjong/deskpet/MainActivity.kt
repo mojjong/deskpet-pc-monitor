@@ -68,7 +68,6 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        immersive()
         val savedOrigin = prefs.getString("origin", null)?.toHttpUrlOrNull()
         val savedToken = prefs.getString("token", null)
         if (savedOrigin != null && !savedToken.isNullOrBlank()) connection = Connection(savedOrigin, savedToken)
@@ -146,6 +145,8 @@ class MainActivity : Activity() {
             }
         }
         setContentView(web)
+        // The window decor must exist before accessing its insets controller.
+        immersive()
         web.loadUrl(APP_URL)
         connectivity = getSystemService(ConnectivityManager::class.java)
         try {
@@ -315,14 +316,17 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     private fun immersive() {
+        // getDecorView installs the decor if it has not been created yet.
+        val decor = window.decorView
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
-            window.insetsController?.apply {
+            // The view controller may be null until attachment; onWindowFocusChanged retries.
+            decor.windowInsetsController?.apply {
                 systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 hide(WindowInsets.Type.systemBars())
             }
         } else {
-            window.decorView.systemUiVisibility = (
+            decor.systemUiVisibility = (
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)

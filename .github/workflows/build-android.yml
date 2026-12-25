@@ -53,6 +53,7 @@ jobs:
           grep -F "package: name='com.mojjong.deskpet'" dist/badging.txt
           grep -F "sdkVersion:'26'" dist/badging.txt
           grep -F "targetSdkVersion:'35'" dist/badging.txt
+          grep -F "versionCode='503' versionName='0.5.0-beta.3'" dist/badging.txt
           (cd dist && sha256sum DeskPet.apk > DeskPet.apk.sha256)
       - uses: actions/upload-artifact@v4
         with:
@@ -71,7 +72,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: deskpet-release-${{ github.ref_type == 'tag' && github.ref_name || 'v0.5.0-beta.2' }}
+      group: deskpet-release-${{ github.ref_type == 'tag' && github.ref_name || 'v0.5.0-beta.3' }}
       cancel-in-progress: false
     permissions:
       contents: write
@@ -86,7 +87,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.5.0-beta.2' }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.5.0-beta.3' }}
           RELEASE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
