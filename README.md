@@ -68,9 +68,11 @@ GitHub Actions의 **Build Android & Windows**는 main 푸시 및 버전 태그�
 
 ## Android APK 설치 (API 26 이상)
 
+beta.4: 설정 메뉴의 테두리 미리보기 펄스를 야간 모드에서도 표시하고 PC 연결 설정 버튼의 여백을 늘렸습니다. 실제 야간 화면 FX 정지 및 시스템 모션 감소 설정은 유지합니다.
+
 beta.3: 앱 시작 시 WindowInsetsController 초기화 순서로 인한 즉시 종료 문제를 수정했습니다.
 
-1. [v0.5.0-beta.3 릴리스](https://github.com/mojjong/deskpet-pc-monitor/releases/tag/v0.5.0-beta.3)에서 `DeskPet.apk`와 체크섬을 받습니다. 다운로드 출처 및 SHA-256을 확인하세요.
+1. [v0.5.0-beta.4 릴리스](https://github.com/mojjong/deskpet-pc-monitor/releases/tag/v0.5.0-beta.4)에서 `DeskPet.apk`와 체크섬을 받습니다. 다운로드 출처 및 SHA-256을 확인하세요.
 2. Android 설정에서 APK를 여는 브라우저 또는 파일 관리자에 **출처를 알 수 없는 앱 설치**를 일시적으로 허용하고 설치한 뒤 허용을 다시 끕니다. 보안 경고가 의심스러우면 설치하지 마세요.
 3. PC에서 같은 릴리스의 EXE를 실행한 다음 앱의 **PC 연결 설정**에 콘솔의 `http://.../#pair=...` URL을 붙여넣거나 PC 주소와 8자리 코드를 입력합니다. QR은 기본 카메라/스캐너에서 URL을 복사하세요. 앱 내 카메라 스캔은 아직 미지원입니다.
 4. LIVE 확인. PC의 전원이 꺼져도 내장 시계/GIF 화면과 OFFLINE 표시는 유지됩니다. 연결 복귀 시 재시도합니다. PC 연결 해제는 설정 드로어에서 실행합니다.
