@@ -84,7 +84,7 @@
   weatherRow.className = 'shift-line';
   var weatherLabel = document.createElement('span');
   weatherLabel.className = 'txt';
-  weatherLabel.textContent = '날씨 · Open-Meteo (개인용 베타)';
+  weatherLabel.textContent = '날씨 · 현재 위치 자동 / Open-Meteo';
   var weatherButton = document.createElement('button');
   weatherButton.type = 'button';
   weatherButton.className = 'mini-btn';

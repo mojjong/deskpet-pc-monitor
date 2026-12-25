@@ -429,6 +429,11 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == WeatherController.REQUEST_LOCATION && weatherDelegate.isInitialized()) weather.onPermissionResult()
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true

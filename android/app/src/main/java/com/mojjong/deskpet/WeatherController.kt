@@ -1,24 +1,36 @@
 package com.mojjong.deskpet
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.LocationManager
+import android.net.Uri
+import android.os.CancellationSignal
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import android.os.Handler
 import android.os.Looper
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
-/** Optional, non-commercial beta weather; no GPS, no PC address or token sent. */
+/** Optional foreground weather; approximate location only, never PC credentials. */
 internal class WeatherController(
     private val activity: Activity,
     private val display: (String, Int?, String, Boolean) -> Unit
 ) {
-    private data class City(val name: String, val lat: String, val lon: String)
+    private data class City(val name: String, val lat: String, val lon: String, val key: String = name) {
+        val area: String get() = "$lat,$lon"
+    }
     private val cities = listOf(
         City("서울", "37.57", "126.98"), City("인천", "37.46", "126.71"),
         City("수원", "37.26", "127.03"), City("대전", "36.35", "127.38"),
@@ -37,21 +49,122 @@ internal class WeatherController(
     private var closed = false
     private var running = false
     private val tick = Runnable { refresh() }
+    private var area: City? = null
+    private var areaTime = 0L
+    private var nextLocation = 0L
+    private var locationSignal: CancellationSignal? = null
+    private fun mode(): String = prefs.getString("mode", null)
+        ?: if (prefs.getString("city", "").isNullOrEmpty()) "off" else "auto"
     private fun selected() = cities.firstOrNull { it.name == prefs.getString("city", "") }
+    private fun permitted() = ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    private fun cancelLocation() {
+        locationSignal?.cancel()
+        locationSignal = null
+    }
+    private fun locate() {
+        if (!active || closed || !permitted() || locationSignal != null || mode() != "auto") return
+        val now = System.currentTimeMillis()
+        if (now < nextLocation) return
+        nextLocation = now + 15 * 60 * 1000L
+        val manager = activity.getSystemService(LocationManager::class.java) ?: run {
+            display("현재 위치", null, "위치 서비스 없음", false)
+            return
+        }
+        val providers = runCatching {
+            manager.getProviders(true).filter { it == "fused" || it == LocationManager.NETWORK_PROVIDER }
+                .sortedBy { if (it == LocationManager.NETWORK_PROVIDER) 0 else 1 }
+        }.getOrDefault(emptyList())
+        if (providers.isEmpty()) {
+            if (area == null) display("현재 위치", null, "기기 위치 켜기", false)
+            return
+        }
+        fun attempt(index: Int) {
+            if (!active || closed || !permitted() || mode() != "auto") return
+            if (index >= providers.size) {
+                if (area == null) display("현재 위치", null, "위치 확인 불가", false)
+                return
+            }
+            val signal = CancellationSignal()
+            locationSignal = signal
+            val timeout = Runnable {
+                if (locationSignal === signal) {
+                    signal.cancel()
+                    locationSignal = null
+                    attempt(index + 1)
+                }
+            }
+            handler.postDelayed(timeout, 12_000L)
+            try {
+                LocationManagerCompat.getCurrentLocation(manager, providers[index], signal,
+                    ContextCompat.getMainExecutor(activity)) { location ->
+                    handler.removeCallbacks(timeout)
+                    if (locationSignal === signal) {
+                        locationSignal = null
+                        val valid = location != null && location.latitude.isFinite() && location.longitude.isFinite() &&
+                            location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0
+                        if (valid && location != null && active && !closed && permitted() && mode() == "auto") {
+                            area = City("현재 위치", weatherCoordinate(location.latitude), weatherCoordinate(location.longitude), "auto")
+                            areaTime = System.currentTimeMillis()
+                            nextLocation = areaTime + 30 * 60 * 1000L
+                            refresh()
+                        } else attempt(index + 1)
+                    }
+                }
+            } catch (_: RuntimeException) {
+                handler.removeCallbacks(timeout)
+                signal.cancel()
+                if (locationSignal === signal) {
+                    locationSignal = null
+                    attempt(index + 1)
+                }
+            }
+        }
+        // Approximate location provider only. Do not request GPS/precise/background access.
+        attempt(0)
+    }
+
+    fun onPermissionResult() {
+        nextLocation = 0
+        if (active && !closed) refresh()
+    }
 
     fun configure() {
         if (closed) return
-        val labels = arrayOf("표시 안 함") + cities.map { it.name }.toTypedArray()
-        var choice = labels.indexOf(selected()?.name ?: "표시 안 함").coerceAtLeast(0)
+        val labels = arrayOf("현재 위치 자동", "표시 안 함") + cities.map { it.name }.toTypedArray()
+        var choice = when (mode()) {
+            "auto" -> 0
+            "off" -> 0 // Make automatic location the suggested choice on first use.
+            else -> labels.indexOf(selected()?.name ?: "").coerceAtLeast(0)
+        }
         AlertDialog.Builder(activity)
             .setTitle("날씨 · 개인·비상업용 베타")
-            .setMessage("Open-Meteo 예측 기반 현재 날씨입니다. 도시를 선택하면 GPS 없이 해당 도시 좌표와 인터넷 IP가 날씨 서비스로 전송됩니다. 무료 API는 비상업용으로만 사용하세요.")
-            .setPositiveButton("도시 선택") { _, _ ->
-                AlertDialog.Builder(activity).setTitle("날씨 표시 도시")
+            .setMessage("현재 위치 자동을 선택하면 앱 사용 중 대략적인 위치 권한으로 지역을 찾습니다. 좌표는 0.1도 단위로 줄여 Open-Meteo에 IP와 함께 전송합니다. 정확한 위치·백그라운드 추적은 사용하지 않습니다. 권한을 거부하면 도시를 직접 선택할 수 있습니다.")
+            .setPositiveButton("날씨 설정") { _, _ ->
+                AlertDialog.Builder(activity).setTitle("날씨 표시 위치")
                     .setSingleChoiceItems(labels, choice) { _, index -> choice = index }
                     .setNegativeButton("취소", null)
+                    .setNeutralButton("기기 권한 설정") { _, _ ->
+                        runCatching { activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + activity.packageName))) }
+                    }
                     .setPositiveButton("적용") { _, _ ->
-                        prefs.edit().putString("city", if (choice == 0) "" else labels[choice]).apply()
+                        cancelLocation()
+                        area = null
+                        areaTime = 0
+                        nextLocation = 0
+                        val edit = prefs.edit()
+                        when (choice) {
+                            0 -> edit.putString("mode", "auto")
+                            1 -> edit.putString("mode", "off")
+                            else -> edit.putString("mode", "manual").putString("city", labels[choice])
+                        }
+                        if (choice != 0) {
+                            for (suffix in listOf("area", "time", "temp", "code", "next")) edit.remove("auto." + suffix)
+                        }
+                        edit.apply()
+                        if (choice == 0 && !permitted()) {
+                            activity.requestPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION), REQUEST_LOCATION)
+                        }
                         refresh()
                     }.show()
             }
@@ -60,7 +173,12 @@ internal class WeatherController(
     }
 
     fun start() { if (!closed) { active = true; refresh() } }
-    fun stop() { active = false; handler.removeCallbacks(tick) }
+    fun stop() {
+        active = false
+        handler.removeCallbacks(tick)
+        if (locationSignal != null) nextLocation = 0
+        cancelLocation()
+    }
     fun close() {
         stop()
         closed = true
@@ -68,30 +186,55 @@ internal class WeatherController(
         worker.shutdownNow()
     }
 
-    private fun showCached(city: City, now: Long) {
-        val fetched = prefs.getLong(city.name + ".time", 0)
+    private fun showCached(city: City, now: Long, forceStale: Boolean = false) {
+        val fetched = prefs.getLong(city.key + ".time", 0)
         if (fetched > 0 && now >= fetched && now - fetched < 24 * 60 * 60 * 1000L) {
-            val temp = prefs.getInt(city.name + ".temp", Int.MIN_VALUE)
-            val code = prefs.getInt(city.name + ".code", -1)
-            display(city.name, temp.takeIf { it != Int.MIN_VALUE }, weatherCondition(code), now - fetched > 90 * 60 * 1000L)
+            val temp = prefs.getInt(city.key + ".temp", Int.MIN_VALUE)
+            val code = prefs.getInt(city.key + ".code", -1)
+            display(city.name, temp.takeIf { it != Int.MIN_VALUE }, weatherCondition(code), forceStale || now - fetched > 90 * 60 * 1000L)
         } else display(city.name, null, "날씨 정보 없음", false)
     }
 
     private fun refresh() {
         handler.removeCallbacks(tick)
         if (!active || closed) return
-        val city = selected()
-        if (city == null) {
+        val now = System.currentTimeMillis()
+        val selectedMode = mode()
+        if (selectedMode == "off") {
             display("", null, "", false)
             return
         }
-        val now = System.currentTimeMillis()
-        showCached(city, now)
         handler.postDelayed(tick, 5 * 60 * 1000L)
-        if (running || now < prefs.getLong(city.name + ".next", 0)) return
+        val city = if (selectedMode == "auto") {
+            if (!permitted()) {
+                cancelLocation()
+                area = null
+                if (prefs.contains("auto.area")) {
+                    val edit = prefs.edit()
+                    for (suffix in listOf("area", "time", "temp", "code", "next")) edit.remove("auto." + suffix)
+                    edit.apply()
+                }
+                display("현재 위치", null, "위치 권한 설정", false)
+                return
+            }
+            if (area == null || now - areaTime > 60 * 60 * 1000L) {
+                if (prefs.getLong("auto.time", 0) > 0) showCached(City("현재 위치", "", "", "auto"), now, true)
+                else display("현재 위치", null, "위치 확인 중", false)
+                locate()
+                return
+            }
+            locate()
+            area ?: return
+        } else selected() ?: return
+        if (city.key == "auto" && prefs.getString("auto.area", "") != city.area) {
+            prefs.edit().putString("auto.area", city.area).remove("auto.time")
+                .remove("auto.temp").remove("auto.code").remove("auto.next").apply()
+        }
+        showCached(city, now)
+        if (running || now < prefs.getLong(city.key + ".next", 0)) return
         running = true
         // Persist a backoff before requesting (also survives process restarts).
-        prefs.edit().putLong(city.name + ".next", now + 15 * 60 * 1000L).apply()
+        prefs.edit().putLong(city.key + ".next", now + 15 * 60 * 1000L).apply()
         worker.execute {
             var retry = 15 * 60 * 1000L
             val reading = runCatching {
@@ -100,7 +243,7 @@ internal class WeatherController(
                     .addQueryParameter("longitude", city.lon)
                     .addQueryParameter("current", "temperature_2m,weather_code")
                     .addQueryParameter("temperature_unit", "celsius")
-                    .addQueryParameter("timezone", "Asia/Seoul").build()
+                    .addQueryParameter("timezone", "auto").build()
                 client.newCall(Request.Builder().url(url).build()).execute().use { response ->
                     if (response.code == 429) retry = 3 * 60 * 60 * 1000L
                     check(response.isSuccessful)
@@ -118,18 +261,33 @@ internal class WeatherController(
                 running = false
                 if (closed) return@post
                 val finished = System.currentTimeMillis()
+                if (city.key == "auto" && (prefs.getString("auto.area", "") != city.area ||
+                    mode() != "auto" || !permitted())) {
+                    if (active) refresh()
+                    return@post
+                }
                 val edit = prefs.edit()
                 if (reading != null) {
-                    edit.putInt(city.name + ".temp", reading.first)
-                        .putInt(city.name + ".code", reading.second)
-                        .putLong(city.name + ".time", finished)
+                    edit.putInt(city.key + ".temp", reading.first)
+                        .putInt(city.key + ".code", reading.second)
+                        .putLong(city.key + ".time", finished)
                     retry = 30 * 60 * 1000L
                 }
-                edit.putLong(city.name + ".next", finished + retry).apply()
+                edit.putLong(city.key + ".next", finished + retry).apply()
                 if (active) refresh()
             }
         }
     }
+
+    companion object {
+        const val REQUEST_LOCATION = 709
+    }
+}
+
+// At most one decimal place (~11 km); no raw coordinates stored or sent.
+internal fun weatherCoordinate(value: Double): String {
+    val rounded = (value * 10.0).roundToInt() / 10.0
+    return String.format(Locale.US, "%.1f", if (rounded == 0.0) 0.0 else rounded)
 }
 
 internal fun weatherCondition(code: Int): String = when (code) {
