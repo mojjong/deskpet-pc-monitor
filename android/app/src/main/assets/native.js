@@ -11,37 +11,75 @@
     'body.native-app .unit{width:100%;max-width:none;height:var(--app-height,100vh);max-height:none;padding:0;border-radius:0;background:#000;box-shadow:none}',
     'body.native-app .bezel-top{display:none}',
     'body.native-app .screen{border-radius:0;background:#000;box-shadow:none}',
-    'body.native-app .bezel-bottom{background:#000;height:24px;padding:0 12px 2px;justify-content:flex-end}',
-    'body.native-app .bezel-bottom .stamp{display:none}',
-    'body.native-app .key{background:#000;border-color:#1a2a25;color:var(--text-2);font-size:11px}',
-    'body.native-app .panel{justify-content:center;gap:clamp(3px,1.1vh,8px);padding:clamp(5px,1.6vh,18px) clamp(12px,2.4vw,34px)}',
-    'body.native-app .clock-wrap{gap:clamp(2px,.65vh,5px)}',
-    'body.native-app .clock{font-size:clamp(30px,min(8.4vw,16vh),110px);line-height:.93}',
-    'body.native-app .date-line{font-size:clamp(12px,min(2.1vw,4.3vh),23px);gap:.42em}',
+    'body.native-app .bezel-bottom{display:none}',
+    'body.native-app .live{grid-template-columns:minmax(0,1.04fr) minmax(0,1fr)}',
+    'body.native-app .panel{justify-content:flex-start;gap:clamp(3px,1.1vh,8px);padding:clamp(24px,7vh,38px) clamp(10px,1.8vw,26px) clamp(8px,3.0vh,20px)}',
+    'body.native-app #pcStatus{margin-top:auto}',
+    'body.native-app .clock-wrap{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;column-gap:clamp(5px,1vw,12px);row-gap:clamp(3px,1vh,8px);align-items:end}',
+    'body.native-app .clock-wrap.weather-off{grid-template-columns:minmax(0,1fr)}',
+    'body.native-app .clock{grid-column:1;grid-row:1;font-size:clamp(34px,min(9.2vw,22vh),132px);line-height:.90;font-variant-numeric:tabular-nums}',
+    'body.native-app .clock .clk-ss{font-size:.30em}',
+    'body.native-app .clock-wrap:not(.weather-off) .clock{font-size:clamp(32px,min(8.4vw,20vh),120px)}',
+    'body.native-app .date-row{grid-column:1;grid-row:2;min-width:0}',
+    'body.native-app .date-line{font-size:clamp(12px,min(1.95vw,4.4vh),23px);gap:.38em;white-space:normal;flex-wrap:wrap;row-gap:1px}',
     'body.native-app .status-block,body.native-app .strip-block{padding-top:clamp(3px,1vh,7px)}',
     'body.native-app .sec-head{margin-bottom:clamp(3px,.75vh,6px)}',
-    'body.native-app #nativeWeather{font-size:clamp(11px,min(1.8vw,3.7vh),18px);color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.12}',
-    'body.native-app #nativeWeather b{color:var(--accent);font-weight:700}',
-    '@media(max-height:330px) and (orientation:landscape){body.native-app .clock{font-size:clamp(28px,min(8vw,14vh),46px)}body.native-app .date-line{font-size:clamp(11px,4vh,14px)}body.native-app .bezel-bottom{height:20px}}'
+    'body.native-app #nativeWeather{grid-column:2;grid-row:1 / 3;align-self:end;display:flex;flex-direction:column;align-items:flex-end;gap:3px;min-width:0;max-width:clamp(66px,12vw,150px);padding:0 0 1px 5px;line-height:1.05;text-align:right;color:var(--text-2);font-size:clamp(10px,1.6vw,19px);white-space:normal}',
+    'body.native-app #nativeWeather strong{font-family:var(--mono);font-size:clamp(20px,min(4vw,8.4vh),48px);color:var(--accent);font-weight:700;white-space:nowrap}',
+    'body.native-app #nativeWeather .weather-condition{font-size:.86em;overflow-wrap:anywhere;color:var(--text-2)}',
+    'body.native-app .screen .corner{top:2px;right:4px}',
+    '@media(max-width:740px) and (orientation:landscape){body.native-app .clock-wrap:not(.weather-off) .clock{font-size:clamp(30px,min(8.3vw,20vh),75px)}body.native-app .clock-wrap:not(.weather-off) .clk-ss{font-size:.22em}}',
+    '@media(max-height:330px) and (orientation:landscape){body.native-app .panel{padding-top:25px;padding-bottom:7px}body.native-app .clock{font-size:clamp(30px,min(9.2vw,19vh),65px)}body.native-app .clock-wrap:not(.weather-off) .clock{font-size:clamp(30px,min(8vw,18vh),60px)}body.native-app .date-line{font-size:clamp(11px,4vh,14px)}}'
   ].join('\n');
   document.head.appendChild(style);
-  var weather = document.createElement('div');
+  var clockWrap = document.querySelector('.clock-wrap');
+  clockWrap.classList.add('weather-off');
+  var weather = document.createElement('button');
+  weather.type = 'button';
   weather.id = 'nativeWeather';
+  weather.setAttribute('aria-label','날씨 설정');
   weather.hidden = true;
-  document.querySelector('.clock-wrap').appendChild(weather);
+  weather.addEventListener('click', function () { DeskPetNative.configureWeather(); });
+  clockWrap.appendChild(weather);
   window.deskpetNativeWeather = function (city, temp, condition, stale) {
     weather.hidden = !city;
+    clockWrap.classList.toggle('weather-off', !city);
     weather.textContent = '';
     if (!city) return;
-    weather.appendChild(document.createTextNode(city + ' · '));
+    var name = document.createElement('span');
+    name.textContent = city;
+    weather.appendChild(name);
     if (typeof temp === 'number') {
-      var strong = document.createElement('b');
+      var strong = document.createElement('strong');
       strong.textContent = temp + '°C';
       weather.appendChild(strong);
-      weather.appendChild(document.createTextNode('  ' + condition + (stale ? ' · 이전 정보' : '')));
-    } else weather.appendChild(document.createTextNode(condition || '날씨 정보 없음'));
+    }
+    var detail = document.createElement('span');
+    detail.className = 'weather-condition';
+    detail.textContent = (condition || '날씨 정보 없음') + (stale ? ' · 이전' : '');
+    weather.appendChild(detail);
   };
   var display = document.getElementById('displayCard');
+  // The footer is gone; explicit day/night control stays available inside Settings.
+  if (display) {
+    var nightRow = document.createElement('div');
+    nightRow.className = 'shift-line';
+    var nightHelp = document.createElement('span');
+    nightHelp.className = 'txt';
+    nightHelp.textContent = '낮 / 야간 모드 직접 변경';
+    var nightButton = document.createElement('button');
+    nightButton.type = 'button';
+    nightButton.className = 'mini-btn';
+    nightButton.textContent = '전환';
+    nightButton.style.minHeight = '36px';
+    nightButton.addEventListener('click', function () {
+      var old = document.getElementById('keyNight');
+      if (old) old.click();
+    });
+    nightRow.appendChild(nightHelp);
+    nightRow.appendChild(nightButton);
+    display.appendChild(nightRow);
+  }
   var weatherRow = document.createElement('div');
   weatherRow.className = 'shift-line';
   var weatherLabel = document.createElement('span');
