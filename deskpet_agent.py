@@ -666,6 +666,12 @@ class Sampler:
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--apply-update":
+        from deskpet_tray import set_console
+        from deskpet_update import apply_update
+        set_console(False)
+        apply_update(sys.argv[2])
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bind", default="0.0.0.0", help="IPv4 bind address; use 127.0.0.1 for PC-only test")
     parser.add_argument("--port", type=int, default=8765)
@@ -686,6 +692,8 @@ def main():
                         help="Print paired device IDs/names/dates from devices.json and exit (no hashes/tokens)")
     parser.add_argument("--revoke-devices", action="store_true",
                         help="Remove all paired devices from devices.json and exit")
+    parser.add_argument("--console", action="store_true", help="Run using the console instead of the system tray")
+    parser.add_argument("--update-health-file", type=Path, default=None, help=argparse.SUPPRESS)
     args = parser.parse_args()
     data_dir = Path(args.data_dir) if args.data_dir else default_data_dir()
 
@@ -855,8 +863,44 @@ def main():
     else:
         print("Ctrl+C to stop. Paired devices keep their token across PC restarts. "
               "Add a device: --new-pair · Reset all: --revoke-devices", flush=True)
+    def pair_urls():
+        nonlocal pair_code
+        if pairing and not legacy_token:
+            pair_code = pairing.issue()
+        current = []
+        if args.qr_ip:
+            current.append(args.qr_ip.strip())
+        if args.bind == "0.0.0.0":
+            stats = psutil.net_if_stats()
+            entries = [(a.address, name) for name, addrs in psutil.net_if_addrs().items()
+                       if stats.get(name) and stats[name].isup for a in addrs
+                       if a.family == socket.AF_INET and not a.address.startswith(("127.", "169.254."))]
+            current.extend(sort_lan_ips(entries))
+        else:
+            current.append(args.bind)
+        current.append("127.0.0.1")
+        return [make_url(a) for a in dict.fromkeys(current)]
+
     try:
-        server.serve_forever()
+        if os.name == "nt" and getattr(sys, "frozen", False) and not args.console:
+            from deskpet_tray import run_tray, set_console
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                run_tray(data_dir, stop, server, pair_urls, sys.argv[1:], args.update_health_file)
+            except Exception as exc:
+                set_console(True)
+                print("Tray unavailable:", exc, flush=True)
+                print("Server is running in console mode. Ctrl+C to stop.", flush=True)
+                if args.update_health_file:
+                    raise
+                thread.join()
+            finally:
+                server.shutdown()
+        else:
+            if args.update_health_file:
+                args.update_health_file.write_text("ready", encoding="utf-8")
+            server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:

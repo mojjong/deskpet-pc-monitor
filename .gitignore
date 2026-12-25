@@ -28,3 +28,6 @@ dist/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Generated public build metadata
+deskpet_build_info.py

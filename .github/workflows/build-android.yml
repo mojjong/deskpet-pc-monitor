@@ -108,11 +108,26 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install release signing dependency
+        run: python -m pip install cryptography==45.0.7
       - uses: actions/download-artifact@v4
         with:
           pattern: DeskPet*
           path: release
           merge-multiple: true
+      - name: Sign Windows update manifest
+        env:
+          DESKPET_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          DESKPET_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          DESKPET_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+          APK_VERSION: ${{ needs.android.outputs.version_name }}
+        run: python scripts/sign-windows-update.py --exe release/DeskPetAgent.exe --version "v$APK_VERSION" --output release/DeskPetAgent.update.json
       - name: Publish both verified assets
         shell: bash
         env:
@@ -146,4 +161,4 @@ jobs:
             target=(--verify-tag)
           fi
           (cd release && sha256sum -c DeskPet.apk.sha256 && sha256sum -c DeskPetAgent.exe.sha256)
-          gh release create "$RELEASE_TAG" release/DeskPet.apk release/DeskPet.apk.sha256 release/DeskPetAgent.exe release/DeskPetAgent.exe.sha256 "${target[@]}" --prerelease --title "DeskPet $RELEASE_TAG" --generate-notes
+          gh release create "$RELEASE_TAG" release/DeskPet.apk release/DeskPet.apk.sha256 release/DeskPetAgent.exe release/DeskPetAgent.exe.sha256 release/DeskPetAgent.update.json "${target[@]}" --prerelease --title "DeskPet $RELEASE_TAG" --generate-notes

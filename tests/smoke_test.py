@@ -48,9 +48,12 @@ def stop(proc):
         proc.wait(timeout=10)
 
 
-def launch(command, data_dir):
+def launch(command, data_dir, tray=False):
+    health = data_dir / 'tray-health'
+    health.unlink(missing_ok=True)
+    mode = ['--update-health-file', str(health)] if tray else ['--console']
     proc = subprocess.Popen(
-        [*command, "--bind", "127.0.0.1", "--port", "0", "--no-gpu",
+        [*command, "--bind", "127.0.0.1", "--port", "0", "--no-gpu", *mode,
          "--lhm-url", "", "--data-dir", str(data_dir)],
         cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace",
@@ -73,6 +76,13 @@ def launch(command, data_dir):
                 continue
             match = re.search(r"(http://127\.0\.0\.1:\d+)/#pair=([A-Z0-9]+)", line)
             if match:
+                if tray:
+                    while not health.exists() and time.monotonic() < deadline:
+                        if proc.poll() is not None:
+                            raise RuntimeError('Tray process exited')
+                        time.sleep(.2)
+                    if not health.exists():
+                        raise RuntimeError('Tray did not signal readiness')
                 return proc, match.group(1), match.group(2)
         raise RuntimeError("Agent did not print its local connection URL")
     except BaseException:
@@ -99,11 +109,12 @@ def wait_metrics(base, token):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", type=Path)
+    parser.add_argument("--tray", action="store_true")
     args = parser.parse_args()
     cmd = [str(args.exe.resolve())] if args.exe else [sys.executable, str(ROOT / "deskpet_agent.py")]
     with tempfile.TemporaryDirectory(prefix="deskpet-smoke-") as tmp:
         data_dir = Path(tmp)
-        proc, base, pair = launch(cmd, data_dir)
+        proc, base, pair = launch(cmd, data_dir, args.tray)
         try:
             status, page = request(base, "/")
             assert status == 200 and page == (ROOT / "index.html").read_bytes()
@@ -122,7 +133,7 @@ def main():
             print("PASS bundled HTML, auth required, single-use pairing, hash-only persistence, live metrics")
         finally:
             stop(proc)
-        proc, base, _ = launch(cmd, data_dir)
+        proc, base, _ = launch(cmd, data_dir, args.tray)
         try:
             wait_metrics(base, token)
             print("PASS persistent token after agent restart")
@@ -130,7 +141,7 @@ def main():
             stop(proc)
         subprocess.run([*cmd, "--data-dir", str(data_dir), "--revoke-devices"],
                        cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
-        proc, base, _ = launch(cmd, data_dir)
+        proc, base, _ = launch(cmd, data_dir, args.tray)
         try:
             assert request(base, "/api/v1/metrics", token=token)[0] == 401
             print("PASS server-side credential revocation")

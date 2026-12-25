@@ -1,0 +1,193 @@
+"""Windows notification-area agent UI. Server remains alive while the icon runs."""
+import ctypes
+import json
+import os
+from pathlib import Path
+import queue
+import sys
+import threading
+
+def set_console(show):
+    if os.name != "nt":
+        return
+    ctypes.windll.kernel32.GetConsoleWindow.restype=ctypes.c_void_p
+    ctypes.windll.user32.ShowWindow.argtypes=[ctypes.c_void_p,ctypes.c_int]
+    hwnd=ctypes.windll.kernel32.GetConsoleWindow()
+    if hwnd:
+        # Never hide another application's terminal (e.g. PowerShell).
+        pids=(ctypes.c_ulong*16)()
+        count=ctypes.windll.kernel32.GetConsoleProcessList(pids,16)
+        if show or count<=2:
+            ctypes.windll.user32.ShowWindow(hwnd,5 if show else 0)
+
+def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None):
+    import tkinter as tk
+    from tkinter import ttk, messagebox
+    import pystray
+    from PIL import Image, ImageDraw, ImageTk
+    import qrcode
+    from deskpet_update import VERSION, SIGNER_SHA256, fetch_update, launch_update
+
+    root=tk.Tk()
+    root.withdraw()
+    events=queue.Queue()
+    settings=Path(data_dir)/"agent-settings.json"
+    settings.parent.mkdir(parents=True,exist_ok=True)
+    try:
+        auto=json.loads(settings.read_text(encoding="utf-8")).get("auto_update",True) is not False
+    except (OSError,ValueError,AttributeError):
+        auto=True
+    can_update=bool(getattr(sys,"frozen",False) and SIGNER_SHA256)
+    busy=False
+    qr_window=None
+    exiting=False
+
+    def post(fn):
+        events.put(fn)
+
+    def notify(text):
+        try: icon.notify(text,"DeskPet Agent")
+        except Exception: pass
+
+    def toggle():
+        nonlocal auto
+        auto=not auto
+        tmp=settings.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps({"auto_update":auto}),encoding="utf-8")
+            os.replace(tmp,settings)
+        except OSError:
+            auto=not auto
+            notify("설정을 저장할 수 없습니다.")
+        icon.update_menu()
+
+    def quit_agent():
+        nonlocal exiting
+        if exiting: return
+        exiting=True
+        stop.set()
+        icon.stop()
+        root.quit()
+
+    def show_pair():
+        nonlocal qr_window
+        if qr_window is not None and qr_window.winfo_exists():
+            qr_window.lift(); return
+        urls=pair_urls()
+        if not urls: return
+        win=tk.Toplevel(root)
+        qr_window=win
+        win.title("DeskPet · PC 연결")
+        win.resizable(False,False)
+        tk.Label(win,text="휴대폰으로 QR을 스캔하거나 주소를 복사하세요.").pack(padx=16,pady=(12,4))
+        tk.Label(win,text="일회용 페어링 코드는 발급 후 5분간 유효합니다.").pack(padx=16,pady=4)
+        selected=tk.StringVar(value=urls[0])
+        picker=ttk.Combobox(win,textvariable=selected,values=urls,state="readonly",width=48)
+        picker.pack(padx=16,pady=6)
+        image=tk.Label(win)
+        image.pack(padx=16,pady=8)
+        def redraw(*_):
+            im=qrcode.make(selected.get()).convert("RGB")
+            im=im.resize((220,220),Image.Resampling.NEAREST)
+            image.photo=ImageTk.PhotoImage(im)
+            image.configure(image=image.photo)
+        picker.bind("<<ComboboxSelected>>",redraw)
+        redraw()
+        def copy():
+            win.clipboard_clear(); win.clipboard_append(selected.get())
+        ttk.Button(win,text="주소 복사",command=copy).pack(pady=6)
+        def refresh():
+            new=pair_urls()
+            picker.configure(values=new)
+            selected.set(new[0])
+            redraw()
+        ttk.Button(win,text="새 페어링 코드",command=refresh).pack(pady=(0,12))
+        win.lift()
+
+    def check(manual=False):
+        nonlocal busy
+        if not can_update:
+            if manual: messagebox.showinfo("DeskPet","배포용 서명된 EXE에서 자동 업데이트를 사용할 수 있습니다.")
+            return
+        if busy:
+            if manual: notify("업데이트 확인 중입니다.")
+            return
+        busy=True
+        def task():
+            try:
+                blocked=None
+                if not manual:
+                    try: blocked=(Path(data_dir)/"update-blocked.txt").read_text(encoding="utf-8").strip()
+                    except OSError: pass
+                result=fetch_update(data_dir,blocked)
+                post(lambda: complete(result,manual,None))
+            except Exception as exc:
+                error=str(exc)
+                post(lambda: complete(None,manual,error))
+        threading.Thread(target=task,daemon=True).start()
+
+    def complete(result,manual,error):
+        nonlocal busy
+        busy=False
+        if exiting: return
+        if error:
+            if manual: messagebox.showerror("DeskPet 업데이트",error)
+            else: print("Update check failed:",error,flush=True)
+            return
+        if not result:
+            if manual: messagebox.showinfo("DeskPet",f"현재 버전 {VERSION} · 업데이트 없음")
+            return
+        if not auto and not manual: return
+        staged,envelope=result
+        if manual and not messagebox.askyesno("DeskPet 업데이트",f"{envelope['manifest']['version']} 설치 후 자동 재실행할까요?"):
+            return
+        try:
+            launch_update(staged,envelope,data_dir,original_args)
+            notify("업데이트 후 자동으로 다시 실행됩니다.")
+            quit_agent()
+        except Exception as exc:
+            if manual: messagebox.showerror("DeskPet 업데이트",str(exc))
+            else: print("Update start failed:",exc,flush=True)
+
+    img=Image.new("RGBA",(64,64),(12,45,49,255))
+    d=ImageDraw.Draw(img)
+    d.rounded_rectangle((5,8,59,49),radius=8,fill=(7,25,28),outline=(119,215,190),width=3)
+    d.rectangle((18,20,25,27),fill=(144,240,170));d.rectangle((39,20,46,27),fill=(144,240,170))
+    d.line((22,36,32,40,42,36),fill=(144,240,170),width=3)
+    d.rectangle((24,51,40,55),fill=(119,215,190))
+    def item(label,fn,**kw):
+        return pystray.MenuItem(label,lambda *_:post(fn),**kw)
+    icon=pystray.Icon("DeskPetAgent",img,f"DeskPet Agent {VERSION}",
+        pystray.Menu(item("PC 연결 / QR",show_pair,default=True),
+                     item("지금 업데이트 확인",lambda:check(True),enabled=can_update),
+                     item("자동 업데이트",toggle,checked=lambda _: auto,enabled=can_update),
+                     item("콘솔 보기",lambda:set_console(True)),
+                     item("콘솔 숨기기",lambda:set_console(False)),
+                     item("종료",quit_agent)))
+    def drain():
+        if exiting:return
+        try:
+            while True:
+                fn=events.get_nowait()
+                try: fn()
+                except Exception as exc: notify(str(exc))
+        except queue.Empty: pass
+        if not exiting: root.after(120,drain)
+    def scheduled():
+        if exiting:return
+        if auto: check()
+        root.after(24*60*60*1000,scheduled)
+    def ready(tray):
+        tray.visible=True
+        def finish():
+            set_console(False)
+            if health_file: Path(health_file).write_text("ready",encoding="utf-8")
+            root.after(15000,scheduled)
+        post(finish)
+    try:
+        icon.run_detached(setup=ready)
+        root.after(100,drain)
+        root.mainloop()
+    finally:
+        icon.stop()
+        root.destroy()
