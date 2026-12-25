@@ -6,6 +6,14 @@ from pathlib import Path
 import queue
 import sys
 import threading
+from urllib.parse import quote, urlsplit
+
+def app_pair_link(url):
+    """Native deep link for one-time pairing; old/no-auth URLs stay web-only."""
+    if urlsplit(url).fragment.startswith("pair="):
+        return "deskpet://pair?url=" + quote(url, safe="")
+    return url
+
 
 def set_console(show):
     if os.name != "nt":
@@ -79,23 +87,31 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None)
         qr_window=win
         win.title("DeskPet · PC 연결")
         win.resizable(False,False)
-        tk.Label(win,text="휴대폰으로 QR을 스캔하거나 주소를 복사하세요.").pack(padx=16,pady=(12,4))
+        tk.Label(win,text="DeskPet 앱 → PC 연결 설정 → QR 스캔").pack(padx=16,pady=(12,4))
         tk.Label(win,text="일회용 페어링 코드는 발급 후 5분간 유효합니다.").pack(padx=16,pady=4)
         selected=tk.StringVar(value=urls[0])
         picker=ttk.Combobox(win,textvariable=selected,values=urls,state="readonly",width=48)
         picker.pack(padx=16,pady=6)
+        mode=tk.StringVar(value="app")
+        modes=ttk.Frame(win)
+        modes.pack(padx=16,pady=4)
+        ttk.Radiobutton(modes,text="앱 연결",variable=mode,value="app").pack(side="left",padx=8)
+        ttk.Radiobutton(modes,text="브라우저 연결",variable=mode,value="web").pack(side="left",padx=8)
         image=tk.Label(win)
         image.pack(padx=16,pady=8)
         def redraw(*_):
-            im=qrcode.make(selected.get()).convert("RGB")
-            im=im.resize((220,220),Image.Resampling.NEAREST)
+            qr=qrcode.QRCode(box_size=5,border=4)
+            qr.add_data(app_pair_link(selected.get()) if mode.get()=="app" else selected.get())
+            qr.make(fit=True)
+            im=qr.make_image().convert("RGB")
             image.photo=ImageTk.PhotoImage(im)
             image.configure(image=image.photo)
         picker.bind("<<ComboboxSelected>>",redraw)
+        mode.trace_add("write",redraw)
         redraw()
         def copy():
             win.clipboard_clear(); win.clipboard_append(selected.get())
-        ttk.Button(win,text="주소 복사",command=copy).pack(pady=6)
+        ttk.Button(win,text="웹 주소 복사",command=copy).pack(pady=6)
         def refresh():
             new=pair_urls()
             picker.configure(values=new)

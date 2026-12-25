@@ -6,9 +6,19 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.x509.oid import NameOID
+from urllib.parse import parse_qs, urlsplit
+from deskpet_tray import app_pair_link
 from deskpet_update import verify_manifest, payload, select_release, version, allowed_url
 
 class UpdateTests(unittest.TestCase):
+    def test_app_qr(self):
+        url="http://100.80.10.2:8765/#pair=AB12CD34"
+        link=urlsplit(app_pair_link(url))
+        self.assertEqual((link.scheme,link.netloc),("deskpet","pair"))
+        self.assertEqual(parse_qs(link.query),{"url":[url]})
+        for web in ("http://pc:8765/","http://pc:8765/#token=legacy"):
+            self.assertEqual(app_pair_link(web),web)
+
     def test_signature(self):
         key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
         name=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,"temporary test")])

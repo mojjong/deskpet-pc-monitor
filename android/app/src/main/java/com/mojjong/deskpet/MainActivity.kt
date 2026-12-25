@@ -21,10 +21,12 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.webkit.WebViewAssetLoader
+import com.google.zxing.integration.android.IntentIntegrator
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -49,6 +51,10 @@ class MainActivity : Activity() {
     private var pageReady = false
     private var firstPage = true
     private var setupDialog: AlertDialog? = null
+    private var setupAddress: EditText? = null
+    private var setupCode: EditText? = null
+    private var setupStatus: TextView? = null
+    private var pendingPairLink: String? = null
     private val updaterDelegate = lazy { AppUpdater(this) }
     private val updater by updaterDelegate
     private var picker: ValueCallback<Array<Uri>>? = null
@@ -70,6 +76,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        pendingPairLink = if (savedInstanceState == null) pairingLink(intent) else null
         val savedOrigin = prefs.getString("origin", null)?.toHttpUrlOrNull()
         val savedToken = prefs.getString("token", null)
         if (savedOrigin != null && !savedToken.isNullOrBlank()) connection = Connection(savedOrigin, savedToken)
@@ -119,7 +126,10 @@ class MainActivity : Activity() {
                     updatePage()
                     if (firstPage) {
                         firstPage = false
-                        if (connection == null) showSetup()
+                        val link = pendingPairLink
+                        pendingPairLink = null
+                        if (link != null) showSetup(link)
+                        else if (connection == null) showSetup()
                     }
                 }
             }
@@ -188,8 +198,31 @@ class MainActivity : Activity() {
         web.evaluateJavascript("window.deskpetNativeConnection && window.deskpetNativeConnection($origin, ${JSONObject.quote(mode)})", null)
     }
 
-    private fun showSetup() {
-        if (setupDialog?.isShowing == true) return
+    private fun pairingLink(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_VIEW || intent.data?.scheme != "deskpet") return null
+        val raw = intent.dataString ?: return null
+        val pair = runCatching { PairingAddress.parse(raw) }.getOrNull() ?: return null
+        val code = pair.code ?: return null
+        return "${pair.origin}#pair=$code"
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val link = pairingLink(intent) ?: return
+        if (pageReady) showSetup(link) else pendingPairLink = link
+    }
+
+    private fun showSetup(prefill: String? = null, scan: Boolean = false) {
+        if (setupDialog?.isShowing == true) {
+            if (prefill != null && setupDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled == true) {
+                setupAddress?.setText(prefill)
+                setupCode?.setText("")
+                if (scan) setupDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.performClick()
+                else setupStatus?.text = "QR에서 받은 PC 주소입니다. 확인 후 연결하세요."
+            }
+            return
+        }
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val p = (20 * resources.displayMetrics.density).toInt()
@@ -199,7 +232,7 @@ class MainActivity : Activity() {
             hint = "192.168.0.10:8765 또는 QR URL"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setSingleLine(true)
-            setText(connection?.origin?.toString().orEmpty())
+            setText(prefill ?: connection?.origin?.toString().orEmpty())
         }
         val code = EditText(this).apply {
             hint = "페어링 코드 8자리 (QR URL이면 생략)"
@@ -207,16 +240,38 @@ class MainActivity : Activity() {
             setSingleLine(true)
         }
         val status = TextView(this).apply {
-            text = "PC 콘솔의 #pair= URL을 붙여넣거나 주소와 코드를 입력하세요. QR은 휴대폰 기본 스캐너에서 URL을 복사할 수 있습니다."
+            text = if (prefill != null) "QR에서 받은 PC 주소입니다. 확인 후 연결하세요." else "PC 트레이의 QR을 스캔하거나 주소와 코드를 입력하세요."
+        }
+        val scanner = Button(this).apply {
+            text = "QR 스캔"
+            setOnClickListener {
+                try {
+                    IntentIntegrator(this@MainActivity)
+                        .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                        .setPrompt("PC 트레이의 DeskPet QR을 스캔하세요")
+                        .setBeepEnabled(false)
+                        .setOrientationLocked(true)
+                        .initiateScan()
+                } catch (_: RuntimeException) {
+                    status.text = "카메라를 열 수 없습니다. 주소와 코드를 직접 입력하세요."
+                }
+            }
         }
         container.addView(status)
+        container.addView(scanner)
         container.addView(address)
         container.addView(code)
         val dialog = AlertDialog.Builder(this).setTitle("PC 연결 설정")
             .setView(container).setNegativeButton("취소", null).setPositiveButton("연결", null).create()
         setupDialog = dialog
+        setupAddress = address
+        setupCode = code
+        setupStatus = status
         dialog.setOnDismissListener {
             setupDialog = null
+            setupAddress = null
+            setupCode = null
+            setupStatus = null
             immersive()
         }
         dialog.show()
@@ -237,6 +292,7 @@ class MainActivity : Activity() {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled = false
             dialog.setCancelable(false)
+            scanner.isEnabled = false
             status.text = "페어링 중…"
             worker.execute {
                 val result = runCatching { pairWithPc(pair.origin, pairCode) }
@@ -256,10 +312,12 @@ class MainActivity : Activity() {
                         dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
                         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled = true
                         dialog.setCancelable(true)
+                        scanner.isEnabled = true
                     }
                 }
             }
         }
+        if (scan) dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
     }
 
     private class PairRejected(message: String) : IOException(message)
@@ -311,6 +369,20 @@ class MainActivity : Activity() {
     @Deprecated("Legacy platform callback used for API 26 compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        val scanned = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
+        if (scanned != null) {
+            val value = scanned.contents
+            if (value != null) {
+                val valid = runCatching { PairingAddress.parse(value) }.getOrNull()
+                if (valid?.code != null && (value.startsWith("http://") || value.startsWith("https://") || value.startsWith("deskpet://"))) {
+                    showSetup("${valid.origin}#pair=${valid.code}", scan = true)
+                } else {
+                    setupStatus?.text = "DeskPet 일회용 페어링 QR을 스캔하세요."
+                }
+            }
+            immersive()
+            return
+        }
         if (requestCode == AppUpdater.REQUEST_INSTALL_PERMISSION) {
             updater.onInstallPermissionResult()
             return

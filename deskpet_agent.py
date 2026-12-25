@@ -852,7 +852,7 @@ def main():
             qr.add_data(qr_url)
             qr.make(fit=True)
             print(f"\nQR encodes: {qr_url}", flush=True)
-            print("[QR 스캔해서 바로 열기]", flush=True)
+            print("[DeskPet 앱 PC 연결 설정에서 QR 스캔 / 브라우저에서도 열기 가능]", flush=True)
             qr.print_ascii(invert=True)
         except ImportError:
             print(f"\nQR encodes: {qr_url}  (pip install qrcode to draw the QR)", flush=True)
