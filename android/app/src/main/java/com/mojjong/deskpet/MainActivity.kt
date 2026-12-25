@@ -55,6 +55,17 @@ class MainActivity : Activity() {
     private var setupCode: EditText? = null
     private var setupStatus: TextView? = null
     private var pendingPairLink: String? = null
+    private var resumed = false
+    private val weatherDelegate = lazy {
+        WeatherController(this) { city, temp, condition, stale ->
+            if (pageReady && !isFinishing && !isDestroyed) {
+                web.evaluateJavascript(
+                    "window.deskpetNativeWeather && window.deskpetNativeWeather(${JSONObject.quote(city)}, ${temp ?: "null"}, ${JSONObject.quote(condition)}, $stale)", null
+                )
+            }
+        }
+    }
+    private val weather by weatherDelegate
     private val updaterDelegate = lazy { AppUpdater(this) }
     private val updater by updaterDelegate
     private var picker: ValueCallback<Array<Uri>>? = null
@@ -86,7 +97,7 @@ class MainActivity : Activity() {
             .build()
         val nativeScript = assets.open("native.js").bufferedReader().use { it.readText() }
         web = WebView(this)
-        web.setBackgroundColor(0xff081c20.toInt())
+        web.setBackgroundColor(0xff000000.toInt())
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -123,6 +134,7 @@ class MainActivity : Activity() {
                 web.evaluateJavascript(nativeScript) {
                     if (isFinishing || isDestroyed) return@evaluateJavascript
                     pageReady = true
+                    if (resumed) weather.start()
                     updatePage()
                     if (firstPage) {
                         firstPage = false
@@ -168,6 +180,9 @@ class MainActivity : Activity() {
     }
 
     private inner class NativeBridge {
+        @JavascriptInterface fun configureWeather() = runOnUiThread {
+            if (!isFinishing && !isDestroyed) weather.configure()
+        }
         @JavascriptInterface fun checkUpdate() = runOnUiThread {
             if (!isFinishing && !isDestroyed) updater.check()
         }
@@ -416,12 +431,16 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
+        if (pageReady) weather.start()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         immersive()
         if (::web.isInitialized) web.onResume()
         requestKick()
     }
     override fun onPause() {
+        resumed = false
+        if (weatherDelegate.isInitialized()) weather.stop()
         if (::web.isInitialized) web.onPause()
         super.onPause()
     }
@@ -438,6 +457,7 @@ class MainActivity : Activity() {
     }
     override fun onDestroy() {
         pageReady = false
+        if (weatherDelegate.isInitialized()) weather.close()
         if (updaterDelegate.isInitialized()) updater.close()
         if (callbackRegistered) connectivity.unregisterNetworkCallback(networkCallback)
         picker?.onReceiveValue(null)

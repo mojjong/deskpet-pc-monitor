@@ -32,7 +32,9 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None)
     import tkinter as tk
     from tkinter import ttk, messagebox
     import pystray
-    from PIL import Image, ImageDraw, ImageTk
+    from PIL import ImageTk
+    from deskpet_icon import make_icon
+    from deskpet_startup import get_startup, set_startup, initialize_startup
     import qrcode
     from deskpet_update import VERSION, SIGNER_SHA256, fetch_update, launch_update
 
@@ -46,6 +48,14 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None)
     except (OSError,ValueError,AttributeError):
         auto=True
     can_update=bool(getattr(sys,"frozen",False) and SIGNER_SHA256)
+    # Test/custom data directories must never register a runner or dev copy at login.
+    can_startup=bool(getattr(sys,"frozen",False) and not any(a=="--data-dir" or a.startswith("--data-dir=") for a in original_args))
+    startup=False
+    if can_startup:
+        try:
+            startup=initialize_startup(sys.executable,data_dir)
+        except OSError as exc:
+            print("Startup registration failed:",exc,flush=True)
     busy=False
     qr_window=None
     exiting=False
@@ -67,6 +77,20 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None)
         except OSError:
             auto=not auto
             notify("설정을 저장할 수 없습니다.")
+        icon.update_menu()
+
+    def toggle_startup():
+        nonlocal startup
+        try:
+            next_state=get_startup() is None
+            set_startup(next_state,sys.executable)
+            (Path(data_dir)/"startup-configured").write_text("1",encoding="ascii")
+            startup=get_startup() is not None
+            notify("Windows 로그인 자동 실행 " + ("ON" if startup else "OFF"))
+        except OSError:
+            try: startup=get_startup() is not None
+            except OSError: pass
+            notify("자동 실행 설정을 변경할 수 없습니다.")
         icon.update_menu()
 
     def quit_agent():
@@ -165,18 +189,14 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None)
             if manual: messagebox.showerror("DeskPet 업데이트",str(exc))
             else: print("Update start failed:",exc,flush=True)
 
-    img=Image.new("RGBA",(64,64),(12,45,49,255))
-    d=ImageDraw.Draw(img)
-    d.rounded_rectangle((5,8,59,49),radius=8,fill=(7,25,28),outline=(119,215,190),width=3)
-    d.rectangle((18,20,25,27),fill=(144,240,170));d.rectangle((39,20,46,27),fill=(144,240,170))
-    d.line((22,36,32,40,42,36),fill=(144,240,170),width=3)
-    d.rectangle((24,51,40,55),fill=(119,215,190))
+    img=make_icon(64)
     def item(label,fn,**kw):
         return pystray.MenuItem(label,lambda *_:post(fn),**kw)
     icon=pystray.Icon("DeskPetAgent",img,f"DeskPet Agent {VERSION}",
         pystray.Menu(item("PC 연결 / QR",show_pair,default=True),
                      item("지금 업데이트 확인",lambda:check(True),enabled=can_update),
                      item("자동 업데이트",toggle,checked=lambda _: auto,enabled=can_update),
+                     item("Windows 로그인 시 자동 실행",toggle_startup,checked=lambda _: startup,enabled=can_startup),
                      item("콘솔 보기",lambda:set_console(True)),
                      item("콘솔 숨기기",lambda:set_console(False)),
                      item("종료",quit_agent)))

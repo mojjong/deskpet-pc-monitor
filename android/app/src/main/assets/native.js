@@ -2,6 +2,60 @@
 (function () {
   if (window.__deskpetNativeReady || !window.deskpet || !window.DeskPetNative) return;
   window.__deskpetNativeReady = true;
+  document.body.classList.add('native-app');
+  var style = document.createElement('style');
+  style.textContent = [
+    'html,body.native-app{background:#000}',
+    'body.native-app{--screen:#000;--stage-glow:#092017}',
+    'body.native-app.night{--stage-glow:#160b04}',
+    'body.native-app .unit{width:100%;max-width:none;height:var(--app-height,100vh);max-height:none;padding:0;border-radius:0;background:#000;box-shadow:none}',
+    'body.native-app .bezel-top{display:none}',
+    'body.native-app .screen{border-radius:0;background:#000;box-shadow:none}',
+    'body.native-app .bezel-bottom{background:#000;height:24px;padding:0 12px 2px;justify-content:flex-end}',
+    'body.native-app .bezel-bottom .stamp{display:none}',
+    'body.native-app .key{background:#000;border-color:#1a2a25;color:var(--text-2);font-size:11px}',
+    'body.native-app .panel{justify-content:center;gap:clamp(3px,1.1vh,8px);padding:clamp(5px,1.6vh,18px) clamp(12px,2.4vw,34px)}',
+    'body.native-app .clock-wrap{gap:clamp(2px,.65vh,5px)}',
+    'body.native-app .clock{font-size:clamp(30px,min(8.4vw,16vh),110px);line-height:.93}',
+    'body.native-app .date-line{font-size:clamp(12px,min(2.1vw,4.3vh),23px);gap:.42em}',
+    'body.native-app .status-block,body.native-app .strip-block{padding-top:clamp(3px,1vh,7px)}',
+    'body.native-app .sec-head{margin-bottom:clamp(3px,.75vh,6px)}',
+    'body.native-app #nativeWeather{font-size:clamp(11px,min(1.8vw,3.7vh),18px);color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.12}',
+    'body.native-app #nativeWeather b{color:var(--accent);font-weight:700}',
+    '@media(max-height:330px) and (orientation:landscape){body.native-app .clock{font-size:clamp(28px,min(8vw,14vh),46px)}body.native-app .date-line{font-size:clamp(11px,4vh,14px)}body.native-app .bezel-bottom{height:20px}}'
+  ].join('\n');
+  document.head.appendChild(style);
+  var weather = document.createElement('div');
+  weather.id = 'nativeWeather';
+  weather.hidden = true;
+  document.querySelector('.clock-wrap').appendChild(weather);
+  window.deskpetNativeWeather = function (city, temp, condition, stale) {
+    weather.hidden = !city;
+    weather.textContent = '';
+    if (!city) return;
+    weather.appendChild(document.createTextNode(city + ' · '));
+    if (typeof temp === 'number') {
+      var strong = document.createElement('b');
+      strong.textContent = temp + '°C';
+      weather.appendChild(strong);
+      weather.appendChild(document.createTextNode('  ' + condition + (stale ? ' · 이전 정보' : '')));
+    } else weather.appendChild(document.createTextNode(condition || '날씨 정보 없음'));
+  };
+  var display = document.getElementById('displayCard');
+  var weatherRow = document.createElement('div');
+  weatherRow.className = 'shift-line';
+  var weatherLabel = document.createElement('span');
+  weatherLabel.className = 'txt';
+  weatherLabel.textContent = '날씨 · Open-Meteo (개인용 베타)';
+  var weatherButton = document.createElement('button');
+  weatherButton.type = 'button';
+  weatherButton.className = 'mini-btn';
+  weatherButton.textContent = '날씨 설정';
+  weatherButton.style.minHeight = '36px';
+  weatherButton.addEventListener('click', function () { DeskPetNative.configureWeather(); });
+  weatherRow.appendChild(weatherLabel);
+  weatherRow.appendChild(weatherButton);
+  if (display) display.appendChild(weatherRow);
   var card = document.getElementById('pcCard');
   var row = document.createElement('div');
   row.className = 'shift-line';

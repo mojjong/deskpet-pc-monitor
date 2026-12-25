@@ -32,8 +32,12 @@ jobs:
         run: python tests/test_windows_update.py
       - name: Test Python source
         run: python tests/smoke_test.py
+      - name: Generate original Windows icon
+        run: python deskpet_icon.py --output build/DeskPetAgent.ico
+      - name: Test login startup registration
+        run: python tests/test_startup.py
       - name: Build standalone EXE
-        run: python -m PyInstaller --noconfirm --clean --onefile --console --hidden-import pystray._win32 --name DeskPetAgent --add-data "index.html:." deskpet_agent.py
+        run: python -m PyInstaller --noconfirm --clean --onefile --console --hidden-import pystray._win32 --name DeskPetAgent --icon build/DeskPetAgent.ico --add-data "index.html:." deskpet_agent.py
       - name: Verify packaged EXE
         run: python tests/smoke_test.py --exe dist/DeskPetAgent.exe
       - name: Verify tray startup and server lifecycle
