@@ -13,6 +13,8 @@ jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      version_name: ${{ steps.verify.outputs.version_name }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,15 +38,40 @@ jobs:
           gradle-version: '8.9'
       - name: Copy offline HTML
         run: cp index.html android/app/src/main/assets/index.html
-      - name: Kotlin unit tests and debug APK
+      - name: Kotlin unit tests and unsigned release APK
         working-directory: android
-        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleRelease
+      - name: Sign APK with persistent owner key
+        shell: bash
+        env:
+          DESKPET_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          DESKPET_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          DESKPET_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$DESKPET_KEYSTORE_BASE64" || -z "$DESKPET_KEYSTORE_PASSWORD" || ! "$DESKPET_CERT_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::Persistent signing is not configured. Run scripts/setup-android-signing.ps1 on the owner's PC. No debug-signed APK will be published."
+            exit 1
+          fi
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/deskpet-signing.XXXXXX")"
+          trap 'rm -f "$key"' EXIT
+          export DESKPET_KEYSTORE_PASSWORD="$(printf '%s' "$DESKPET_KEYSTORE_PASSWORD" | tr -d '\r\n')"
+          printf '%s' "$DESKPET_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$key"
+          mkdir -p dist
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias deskpet --ks-pass env:DESKPET_KEYSTORE_PASSWORD --key-pass env:DESKPET_KEYSTORE_PASSWORD --out dist/DeskPet.apk android/app/build/outputs/apk/release/app-release-unsigned.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs dist/DeskPet.apk > "$RUNNER_TEMP/deskpet-signing-cert.txt"
+          actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/deskpet-signing-cert.txt")"
+          if [[ "${actual,,}" != "${DESKPET_CERT_SHA256,,}" ]]; then
+            echo "::error::Signing certificate mismatch. Refusing to publish an incompatible APK."
+            exit 1
+          fi
+          echo "Verified persistent signer SHA-256: $actual"
       - name: Verify APK and offline asset
+        id: verify
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist/DeskPet.apk
           unzip -p dist/DeskPet.apk assets/index.html | cmp index.html -
           unzip -l dist/DeskPet.apk assets/native.js
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/DeskPet.apk
@@ -53,11 +80,15 @@ jobs:
           grep -F "package: name='com.mojjong.deskpet'" dist/badging.txt
           grep -F "sdkVersion:'26'" dist/badging.txt
           grep -F "targetSdkVersion:'35'" dist/badging.txt
-          grep -F "versionCode='504' versionName='0.5.0-beta.4'" dist/badging.txt
+          version_code="$(sed -nE 's/^[[:space:]]*versionCode = ([0-9]+)$/\1/p' android/app/build.gradle.kts)"
+          version_name="$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)"$/\1/p' android/app/build.gradle.kts)"
+          test -n "$version_code" && test -n "$version_name"
+          grep -F "versionCode='$version_code' versionName='$version_name'" dist/badging.txt
+          echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
           (cd dist && sha256sum DeskPet.apk > DeskPet.apk.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: DeskPet-android-debug
+          name: DeskPet-android-signed
           path: |
             dist/DeskPet.apk
             dist/DeskPet.apk.sha256
@@ -67,12 +98,12 @@ jobs:
     uses: ./.github/workflows/build-windows.yml
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))
     needs: [android, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: deskpet-release-${{ github.ref_type == 'tag' && github.ref_name || 'v0.5.0-beta.4' }}
+      group: deskpet-release-${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', needs.android.outputs.version_name) }}
       cancel-in-progress: false
     permissions:
       contents: write
@@ -87,10 +118,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.5.0-beta.4' }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', needs.android.outputs.version_name) }}
+          APK_VERSION: ${{ needs.android.outputs.version_name }}
           RELEASE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          if [[ "$RELEASE_TAG" != "v$APK_VERSION" ]]; then
+            echo "::error::Release tag does not match Android versionName."
+            exit 1
+          fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             echo "Release already exists; not modifying existing downloads."
             exit 0

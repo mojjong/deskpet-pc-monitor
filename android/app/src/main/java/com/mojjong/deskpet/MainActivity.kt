@@ -49,6 +49,8 @@ class MainActivity : Activity() {
     private var pageReady = false
     private var firstPage = true
     private var setupDialog: AlertDialog? = null
+    private val updaterDelegate = lazy { AppUpdater(this) }
+    private val updater by updaterDelegate
     private var picker: ValueCallback<Array<Uri>>? = null
     private val worker = Executors.newSingleThreadExecutor()
     private val http = OkHttpClient.Builder()
@@ -156,6 +158,9 @@ class MainActivity : Activity() {
     }
 
     private inner class NativeBridge {
+        @JavascriptInterface fun checkUpdate() = runOnUiThread {
+            if (!isFinishing && !isDestroyed) updater.check()
+        }
         @JavascriptInterface fun configure() = runOnUiThread { if (!isFinishing && !isDestroyed) showSetup() }
         @JavascriptInterface fun unpair() = runOnUiThread {
             if (isFinishing || isDestroyed) return@runOnUiThread
@@ -306,6 +311,10 @@ class MainActivity : Activity() {
     @Deprecated("Legacy platform callback used for API 26 compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == AppUpdater.REQUEST_INSTALL_PERMISSION) {
+            updater.onInstallPermissionResult()
+            return
+        }
         if (requestCode == PICK_GIF) {
             val uri = data?.data?.takeIf { it.scheme == "content" }
             picker?.onReceiveValue(if (resultCode == RESULT_OK && uri != null) arrayOf(uri) else null)
@@ -357,6 +366,7 @@ class MainActivity : Activity() {
     }
     override fun onDestroy() {
         pageReady = false
+        if (updaterDelegate.isInitialized()) updater.close()
         if (callbackRegistered) connectivity.unregisterNetworkCallback(networkCallback)
         picker?.onReceiveValue(null)
         picker = null

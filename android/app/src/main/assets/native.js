@@ -38,6 +38,22 @@
   }
   var wakeHint = document.getElementById('wakeHint');
   if (wakeHint) wakeHint.parentNode.style.display = 'none';
+  var updateRow = document.createElement('div');
+  updateRow.className = 'shift-line';
+  updateRow.style.marginTop = '12px';
+  var updateText = document.createElement('span');
+  updateText.className = 'txt';
+  updateText.textContent = 'GitHub 배포 버전 확인';
+  var updateBtn = document.createElement('button');
+  updateBtn.type = 'button';
+  updateBtn.className = 'mini-btn';
+  updateBtn.style.minHeight = '36px';
+  updateBtn.textContent = '앱 업데이트';
+  updateBtn.addEventListener('click', function () { DeskPetNative.checkUpdate(); });
+  updateRow.appendChild(updateText);
+  updateRow.appendChild(updateBtn);
+  if (wakeHint) wakeHint.parentNode.parentNode.appendChild(updateRow);
+  else card.appendChild(updateRow);
   // Native owns the token; do not expose it to JavaScript or the DOM.
   var unpair = document.getElementById('unpairPc');
   if (unpair) unpair.addEventListener('click', function (e) {

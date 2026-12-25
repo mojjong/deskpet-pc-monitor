@@ -72,14 +72,14 @@ beta.4: 설정 메뉴의 테두리 미리보기 펄스를 야간 모드에서도
 
 beta.3: 앱 시작 시 WindowInsetsController 초기화 순서로 인한 즉시 종료 문제를 수정했습니다.
 
-1. [v0.5.0-beta.4 릴리스](https://github.com/mojjong/deskpet-pc-monitor/releases/tag/v0.5.0-beta.4)에서 `DeskPet.apk`와 체크섬을 받습니다. 다운로드 출처 및 SHA-256을 확인하세요.
+1. [v0.5.0-beta.5 릴리스](https://github.com/mojjong/deskpet-pc-monitor/releases/tag/v0.5.0-beta.5)에서 `DeskPet.apk`와 체크섬을 받습니다. 다운로드 출처 및 SHA-256을 확인하세요.
 2. Android 설정에서 APK를 여는 브라우저 또는 파일 관리자에 **출처를 알 수 없는 앱 설치**를 일시적으로 허용하고 설치한 뒤 허용을 다시 끕니다. 보안 경고가 의심스러우면 설치하지 마세요.
 3. PC에서 같은 릴리스의 EXE를 실행한 다음 앱의 **PC 연결 설정**에 콘솔의 `http://.../#pair=...` URL을 붙여넣거나 PC 주소와 8자리 코드를 입력합니다. QR은 기본 카메라/스캐너에서 URL을 복사하세요. 앱 내 카메라 스캔은 아직 미지원입니다.
 4. LIVE 확인. PC의 전원이 꺼져도 내장 시계/GIF 화면과 OFFLINE 표시는 유지됩니다. 연결 복귀 시 재시도합니다. PC 연결 해제는 설정 드로어에서 실행합니다.
 
 - Android 8.0 이상, 최신 Android System WebView 권장. APK 실행 중 가로 전체화면 및 화면 자동 꺼짐 방지를 적용합니다. 홈/수동 잠금, OS 강제 종료, 과열/전원 차단은 예외입니다.
 - 앱 전용 저장소에 PC 주소와 토큰을 보관하며 백업하지 않습니다. 네이티브 프록시는 등록된 PC에만 메트릭 요청을 전달합니다. GIF는 시스템 파일 선택기 및 IndexedDB를 사용합니다.
-- **테스트용 debug 서명 APK**입니다. CI 환경의 서명 키가 다른 다음 APK는 기존 앱 위에 업데이트할 수 없으므로 기존 앱 제거가 필요할 수 있습니다(설정/GIF 삭제). 정식 Play Store 서명은 별도로 준비합니다.
+- beta.5부터 고정된 소유자 서명 키로 APK를 배포합니다. 이전 임시 debug 서명 APK(beta.4 이하)에서 최초 1회는 기존 앱을 제거해야 하며 설정/GIF는 삭제됩니다. 이후 같은 패키지명·서명 키와 증가하는 versionCode로 업데이트하면 앱 데이터를 유지할 수 있습니다.
 
 ## Android 소스 빌드
 
@@ -93,3 +93,13 @@ gradle :app:testDebugUnitTest :app:assembleDebug
 APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 결제 연동은 이 베타 범위에 포함하지 않습니다. 공개 베타 소스의 재배포 및 라이선스 정책은 아직 별도로 정해지지 않았습니다.
+
+## Android 배포 서명 (저장소 관리자 1회 설정)
+
+Windows에서 GitHub CLI와 JDK/Android Studio가 설치된 상태로 `scripts/setup-android-signing.ps1`을 실행합니다. 이 스크립트는 사용자 홈의 `DeskPetSigning/deskpet-release.p12`에 키를 생성하거나 기존 키를 재사용하고, 암호와 키는 Actions Secrets에 등록합니다. 공개 인증서 SHA-256은 Actions Variable에 저장합니다. 개인 키를 Git에 추가하지 마세요. 키 파일과 암호를 안전한 오프라인 백업에 따로 보관하세요. 키를 잃거나 교체하면 기존 APK에 업데이트할 수 없습니다.
+
+Actions는 서명 정보가 없거나 인증서 SHA-256이 일치하지 않으면 배포를 중단합니다. 로컬 개발용 debug APK와 공개 배포 APK는 서명이 다릅니다. 미래 버전의 `versionCode`는 반드시 증가시킵니다. Play Store 배포 시 같은 앱 서명 키의 사용 가능 여부와 별도 업로드 키 정책을 확인해야 합니다.
+
+### 앱 내 업데이트
+
+APK 설정 메뉴의 **앱 업데이트**에서 GitHub 베타/정식 버전을 확인하고 다운로드할 수 있습니다. 다운로드 크기·SHA-256·패키지명·버전·기존 앱 서명을 검사하고 Android 설치 확인 화면을 엽니다. 출처 허용과 설치 확인은 사용자가 직접 해야 합니다. GitHub 직접 배포 전용 기능이며 Play Store 배포 시에는 해당 설치 권한과 자체 업데이트 기능을 제거하고 Play 업데이트 정책을 따릅니다.
