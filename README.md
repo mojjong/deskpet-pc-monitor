@@ -3,12 +3,12 @@
 서랍 속 안드로이드 공기기를 움직이는 PC 보조 모니터로 바꿔 보세요.
 Windows의 CPU/GPU/RAM 사용량과 온도에 따라 픽셀 펫이 반응합니다.
 
-- Windows 10/11 x64 PC와 Android 스마트폰 브라우저
+- Windows 10/11 x64 PC와 Android 스마트폰 앱 또는 브라우저
 - Wi-Fi/LAN 또는 신뢰하는 Tailscale 네트워크에서 사용 (인터넷 서버 없음)
 - 상태별 기본 픽셀 GIF 3종, 커스텀 GIF, 탁상시계, 야간 모드, 픽셀 시프트
 - 일회용 QR 페어링; 기기 토큰의 SHA-256 해시만 PC에 저장
 - GPU 및 온도 센서 지원은 기종별로 다르며, WMI 온도는 CPU Package와 다를 수 있음
-- 베타는 PRO 기능을 기본 활성화합니다. 정식 구매 및 APK는 포함되지 않습니다.
+- 베타는 PRO 기능을 기본 활성화합니다. 정식 구매는 포함되지 않습니다.
 
 ## Windows EXE로 시작하기
 
@@ -64,11 +64,28 @@ py -3.12 -m PyInstaller --noconfirm --clean --onefile --console --name DeskPetAg
 
 생성 파일: `dist/DeskPetAgent.exe`. HTML은 EXE에 포함되며 별도 Python 설치 없이 사용할 수 있습니다.
 
-GitHub Actions의 **Build Windows**는 main 푸시/수동 실행 시 EXE 빌드와 테스트를 수행합니다. `v*` 태그를 푸시하면 검증된 EXE 및 SHA-256 파일을 GitHub Release의 프리릴리스에 첨부합니다.
+GitHub Actions의 **Build Android & Windows**는 main 푸시 및 버전 태그에서 두 플랫폼을 빌드하고 검증합니다. `v*` 태그를 푸시하면 두 파일과 SHA-256 체크섬을 같은 Pre-release에 첨부합니다. Windows만 빌드하려면 **Build Windows**를 수동 실행하세요.
 
-```powershell
-git tag v0.5.0-beta.1
-git push origin v0.5.0-beta.1
+## Android APK 설치 (API 26 이상)
+
+1. [v0.5.0-beta.2 릴리스](https://github.com/mojjong/deskpet-pc-monitor/releases/tag/v0.5.0-beta.2)에서 `DeskPet.apk`와 체크섬을 받습니다. 다운로드 출처 및 SHA-256을 확인하세요.
+2. Android 설정에서 APK를 여는 브라우저 또는 파일 관리자에 **출처를 알 수 없는 앱 설치**를 일시적으로 허용하고 설치한 뒤 허용을 다시 끕니다. 보안 경고가 의심스러우면 설치하지 마세요.
+3. PC에서 같은 릴리스의 EXE를 실행한 다음 앱의 **PC 연결 설정**에 콘솔의 `http://.../#pair=...` URL을 붙여넣거나 PC 주소와 8자리 코드를 입력합니다. QR은 기본 카메라/스캐너에서 URL을 복사하세요. 앱 내 카메라 스캔은 아직 미지원입니다.
+4. LIVE 확인. PC의 전원이 꺼져도 내장 시계/GIF 화면과 OFFLINE 표시는 유지됩니다. 연결 복귀 시 재시도합니다. PC 연결 해제는 설정 드로어에서 실행합니다.
+
+- Android 8.0 이상, 최신 Android System WebView 권장. APK 실행 중 가로 전체화면 및 화면 자동 꺼짐 방지를 적용합니다. 홈/수동 잠금, OS 강제 종료, 과열/전원 차단은 예외입니다.
+- 앱 전용 저장소에 PC 주소와 토큰을 보관하며 백업하지 않습니다. 네이티브 프록시는 등록된 PC에만 메트릭 요청을 전달합니다. GIF는 시스템 파일 선택기 및 IndexedDB를 사용합니다.
+- **테스트용 debug 서명 APK**입니다. CI 환경의 서명 키가 다른 다음 APK는 기존 앱 위에 업데이트할 수 없으므로 기존 앱 제거가 필요할 수 있습니다(설정/GIF 삭제). 정식 Play Store 서명은 별도로 준비합니다.
+
+## Android 소스 빌드
+
+JDK 17, Android SDK 35, Gradle 8.9를 설치하거나 Android Studio에서 `android/` 프로젝트를 열고 Gradle 8.9 로컬 배포판을 선택하세요. 빌드 시 루트 `index.html`을 자동 복사합니다(생성된 파일은 Git에 중복 저장하지 않음).
+
+```bash
+cd android
+gradle :app:testDebugUnitTest :app:assembleDebug
 ```
 
-APK 및 결제 연동은 이 베타 범위에 포함하지 않습니다. 공개 베타 소스의 재배포 및 라이선스 정책은 아직 별도로 정해지지 않았습니다.
+APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+결제 연동은 이 베타 범위에 포함하지 않습니다. 공개 베타 소스의 재배포 및 라이선스 정책은 아직 별도로 정해지지 않았습니다.
