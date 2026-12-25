@@ -1,0 +1,30 @@
+# Local identity, pairing data and credentials — never commit
+devices.json
+devices.json.*
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*.token
+tokens.json
+credentials.json
+secrets.json
+DeskPetAgent/
+deskpet-agent/
+data/
+# Build and development output
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+build/
+dist/
+*.spec
+*.exe
+*.log
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
