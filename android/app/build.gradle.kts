@@ -10,8 +10,8 @@ android {
         applicationId = "com.mojjong.deskpet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 511
-        versionName = "0.5.0-beta.11"
+        versionCode = 512
+        versionName = "0.5.0-beta.12"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -13,34 +13,34 @@
     'body.native-app .screen{border-radius:0;background:#000;box-shadow:none}',
     'body.native-app .bezel-bottom{display:none}',
     'body.native-app .live{grid-template-columns:minmax(0,1.04fr) minmax(0,1fr)}',
-    'body.native-app .panel{justify-content:flex-start;gap:clamp(3px,1.1vh,8px);padding:clamp(24px,7vh,38px) clamp(10px,1.8vw,26px) clamp(8px,3.0vh,20px)}',
-    'body.native-app #pcStatus{margin-top:0;flex:1 1 auto;min-height:0;display:flex;flex-direction:column}',
-    'body.native-app #pcStatus .pc-grid{flex:1 1 auto;min-height:0;grid-template-rows:minmax(0,1fr) auto}',
-    'body.native-app #pcStatus .pc-card{min-height:0;grid-template-rows:auto minmax(0,1fr) clamp(4px,1.25vh,8px);padding:clamp(4px,1.6vh,12px) clamp(6px,1.2vw,12px);gap:clamp(3px,1.05vh,8px)}',
+    'body.native-app .panel{justify-content:center;gap:clamp(4px,1.2vh,9px);padding:clamp(22px,6vh,36px) clamp(10px,1.8vw,26px) clamp(8px,2.4vh,18px)}',
+    'body.native-app #pcStatus{margin-top:0;flex:0 0 auto;min-height:0;display:flex;flex-direction:column}',
+    'body.native-app #pcStatus .pc-grid{grid-template-rows:auto auto;gap:clamp(3px,.9vh,6px)}',
+    'body.native-app #pcStatus .pc-card{height:clamp(54px,17.5vh,96px);min-height:0;grid-template-rows:auto minmax(0,1fr) clamp(3px,1vh,6px);padding:clamp(4px,1.2vh,8px) clamp(6px,1.2vw,12px);gap:clamp(2px,.65vh,5px)}',
     'body.native-app #pcStatus .pc-card-vals{align-self:center}',
-    'body.native-app #pcStatus .pc-card-label{font-size:clamp(10px,2.9vh,16px)}',
-    'body.native-app #pcStatus .pc-usage{font-size:clamp(18px,min(4vw,8.6vh),42px)}',
-    'body.native-app #pcStatus .pc-temp{font-size:clamp(12px,min(2.4vw,5.5vh),26px)}',
-    'body.native-app #pcStatus .pc-meter{height:clamp(4px,1.25vh,8px)}',
-    'body.native-app #pcStatus .pc-ram-row{padding:clamp(4px,1.5vh,11px) 10px}',
-    'body.native-app #pcStatus .pc-ram-val{font-size:clamp(13px,4.6vh,23px)}',
+    'body.native-app #pcStatus .pc-card-label{font-size:clamp(10px,2.65vh,15px)}',
+    'body.native-app #pcStatus .pc-usage{font-size:clamp(18px,min(3.3vw,6.6vh),34px)}',
+    'body.native-app #pcStatus .pc-temp{font-size:clamp(12px,min(2.25vw,4.75vh),24px)}',
+    'body.native-app #pcStatus .pc-meter{height:clamp(3px,1vh,6px)}',
+    'body.native-app #pcStatus .pc-ram-row{padding:clamp(3px,1.05vh,7px) 10px}',
+    'body.native-app #pcStatus .pc-ram-row .pc-meter{height:clamp(7px,2.15vh,12px);min-width:0;background:rgba(190,255,205,.18)}',
+    'body.native-app.night #pcStatus .pc-ram-row .pc-meter{background:rgba(255,180,100,.18)}',
+    'body.native-app #pcStatus .pc-ram-val{font-size:clamp(12px,3.9vh,20px)}',
     'body.native-app #pcStrip{flex:0 0 auto}',
-    'body.native-app .clock-wrap{flex:0 0 auto}',
-    'body.native-app .clock-wrap{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;column-gap:clamp(5px,1vw,12px);row-gap:clamp(3px,1vh,8px);align-items:end}',
+    'body.native-app .clock-wrap{flex:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;column-gap:clamp(6px,1vw,12px);row-gap:clamp(3px,.7vh,6px);align-items:center}',
     'body.native-app .clock-wrap.weather-off{grid-template-columns:minmax(0,1fr)}',
-    'body.native-app .clock{grid-column:1;grid-row:1;font-size:clamp(34px,min(9.2vw,22vh),132px);line-height:.90;font-variant-numeric:tabular-nums}',
-    'body.native-app .clock .clk-ss{font-size:.30em}',
-    'body.native-app .clock-wrap:not(.weather-off) .clock{font-size:clamp(32px,min(8.4vw,20vh),120px)}',
+    'body.native-app .clock{grid-column:1/-1;grid-row:1;font-size:clamp(38px,min(12vw,26vh),160px);line-height:.9;font-variant-numeric:tabular-nums}',
+    'body.native-app .clock .clk-ss{font-size:.28em}',
     'body.native-app .date-row{grid-column:1;grid-row:2;min-width:0}',
-    'body.native-app .date-line{font-size:clamp(12px,min(1.95vw,4.4vh),23px);gap:.38em;white-space:normal;flex-wrap:wrap;row-gap:1px}',
+    'body.native-app .date-line{font-size:clamp(12px,min(2.0vw,4.5vh),24px);gap:.38em;white-space:normal;flex-wrap:wrap;row-gap:1px}',
     'body.native-app .status-block,body.native-app .strip-block{padding-top:clamp(3px,1vh,7px)}',
     'body.native-app .sec-head{margin-bottom:clamp(3px,.75vh,6px)}',
-    'body.native-app #nativeWeather{grid-column:2;grid-row:1 / 3;align-self:end;display:flex;flex-direction:column;align-items:flex-end;gap:3px;min-width:0;max-width:clamp(66px,12vw,150px);padding:0 0 1px 5px;line-height:1.05;text-align:right;color:var(--text-2);font-size:clamp(10px,1.6vw,19px);white-space:normal}',
-    'body.native-app #nativeWeather strong{font-family:var(--mono);font-size:clamp(20px,min(4vw,8.4vh),48px);color:var(--accent);font-weight:700;white-space:nowrap}',
-    'body.native-app #nativeWeather .weather-condition{font-size:.86em;overflow-wrap:anywhere;color:var(--text-2)}',
+    'body.native-app #nativeWeather{grid-column:2;grid-row:2;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;align-items:center;column-gap:clamp(4px,1vw,10px);row-gap:2px;max-width:clamp(100px,24vw,250px);padding:0;text-align:right;color:var(--text-2);font-size:clamp(11px,min(1.8vw,3.7vh),19px);line-height:1.05;white-space:normal}',
+    'body.native-app #nativeWeather .weather-name{grid-column:1;grid-row:1;align-self:end;font-weight:600}',
+    'body.native-app #nativeWeather strong{grid-column:2;grid-row:1/3;font-family:var(--mono);font-size:clamp(24px,min(5.4vw,12.4vh),64px);color:var(--accent);font-weight:700;white-space:nowrap}',
+    'body.native-app #nativeWeather .weather-condition{grid-column:1;grid-row:2;align-self:start;font-size:.86em;overflow-wrap:anywhere;color:var(--text-2)}',
     'body.native-app .screen .corner{top:2px;right:4px}',
-    '@media(max-width:740px) and (orientation:landscape){body.native-app .clock-wrap:not(.weather-off) .clock{font-size:clamp(30px,min(8.3vw,20vh),75px)}body.native-app .clock-wrap:not(.weather-off) .clk-ss{font-size:.22em}}',
-    '@media(max-height:330px) and (orientation:landscape){body.native-app .panel{padding-top:25px;padding-bottom:7px}body.native-app .clock{font-size:clamp(30px,min(9.2vw,19vh),65px)}body.native-app .clock-wrap:not(.weather-off) .clock{font-size:clamp(30px,min(8vw,18vh),60px)}body.native-app .date-line{font-size:clamp(11px,4vh,14px)}}'
+    '@media(max-height:330px) and (orientation:landscape){body.native-app .panel{padding-top:24px;padding-bottom:6px;gap:3px}body.native-app .clock{font-size:clamp(36px,min(11.8vw,25vh),100px)}body.native-app .date-line{font-size:clamp(11px,4vh,14px)}body.native-app #nativeWeather strong{font-size:clamp(23px,min(5vw,11.8vh),40px)}body.native-app #pcStatus .pc-ram-row{padding:3px 8px}}'
   ].join('\n');
   document.head.appendChild(style);
   var clockWrap = document.querySelector('.clock-wrap');
@@ -58,6 +58,7 @@
     weather.textContent = '';
     if (!city) return;
     var name = document.createElement('span');
+    name.className = 'weather-name';
     name.textContent = city;
     weather.appendChild(name);
     if (typeof temp === 'number') {
