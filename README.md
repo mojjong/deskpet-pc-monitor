@@ -133,3 +133,10 @@ APK 설정 메뉴의 **앱 업데이트**에서 GitHub 베타/정식 버전을 �
 
 - APK의 PC 측정 GET은 매번 연결을 닫고 빠르게 실패한 소켓/EOF/HTTP 프로토콜/I/O 요청을 최대 한 번 다시 시도합니다. 총 제한 5초, 페어링 POST는 재전송하지 않습니다.
 - 단발 오류는 새 측정값이 5초 미만이면 LIVE를 유지합니다. 15초 안에 반복 실패하면 RETRY 상태를 유지하고 오류 없이 10초가 지나면 안정 상태로 복귀합니다. 15초 이상 새 측정값이 없으면 OFFLINE입니다. 메뉴에 실패/자동복구 횟수와 오류 종류가 표시됩니다. ADB 로그: `adb logcat -s DeskPetNet:W` (주소와 토큰을 기록하지 않습니다).
+
+## 내장 CPU 온도 센서 · beta.16
+
+- Windows EXE에 LibreHardwareMonitorLib 0.9.6 기반 CPU 전용 .NET 8 self-contained helper를 포함합니다. 별도 LibreHardwareMonitor UI 또는 .NET 설치 없이 동작하며, 원래 LAN/Tailscale 서버는 일반 권한으로 계속 동작합니다. 센서가 없거나 권한이 부족하면 기존 LHM HTTP → psutil → WMI로 대체합니다. WMI는 CPU Package가 아닌 열 영역일 수 있습니다.
+- 내장 센서가 드라이버 없음을 보고하고 기존 LHM 센서도 사용할 수 없을 때만 최초 한 번 트레이 설치 안내를 표시합니다. 사용자가 승인하면 공식 PawnIO 2.2.0 설치 파일을 직접 내려받아 고정 길이·SHA-256·Authenticode 검증 후 설치 프로그램에만 관리자 승인을 요청합니다. 설치 실패/거부 시에도 모니터는 계속 실행되며, 트레이 **CPU 온도 드라이버 설정**에서 수동 재시도할 수 있습니다. 보안 기능을 끄지 마세요. 하드웨어/드라이버/권한 제약이 있으면 온도가 표시되지 않을 수 있습니다.
+- LibreHardwareMonitor 라이선스 및 포함 모듈 고지는 [sensor/licenses](sensor/licenses)에 있습니다. 원본 [v0.9.6 소스](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6), 공식 [PawnIO 설치 파일](https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0). PawnIO 설치기는 EXE에 재배포하지 않습니다.
+- 화면 · 절전 → 시간 표시에서 24시간제 또는 AM/PM 12시간제를 선택할 수 있으며, 선택은 기기별 저장됩니다. 야간 시간 조건은 그대로 유지합니다.

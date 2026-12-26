@@ -1,0 +1,6 @@
+LibreHardwareMonitorLib 0.9.6 (unmodified NuGet package, MPL 2.0)
+https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6
+https://www.nuget.org/packages/LibreHardwareMonitorLib/0.9.6
+PawnIO modules included by upstream: https://github.com/namazso/PawnIO.Modules/releases/tag/0.1.6
+PawnIO driver installer (not redistributed; optional direct official download): https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0
+.NET runtime source: https://github.com/dotnet/runtime

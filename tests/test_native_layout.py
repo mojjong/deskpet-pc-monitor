@@ -1,5 +1,6 @@
 """Verify native layout in mobile-sized Chromium viewports with a stub native bridge."""
 from pathlib import Path
+from datetime import datetime, timezone
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -9,7 +10,7 @@ def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=['--no-sandbox'])
         for w,h in [(844,390), (740,310), (640,360), (1280,720)]:
-            page = browser.new_page(viewport={'width':w,'height':h})
+            page = browser.new_page(viewport={'width':w,'height':h}, timezone_id='UTC')
             page.add_init_script("window.DeskPetNative={configure(){},configureWeather(){},checkUpdate(){},unpair(){}}")
             page.goto((ROOT/'index.html').as_uri())
             page.wait_for_function("window.deskpet !== undefined")
@@ -86,6 +87,29 @@ def main():
                 colors.append(meter['color'])
             assert colors[0]!=colors[1], colors
             print(f'PASS {w}x{h} RAM fill at 46%/90%, normal/warning colors {colors}')
+            # Noon/midnight, saved choice, and AM/PM fit inside the clock at all tested sizes.
+            for hour, expected in ((0,'AM'),(12,'PM'),(23,'PM')):
+                page.clock.set_fixed_time(datetime(2026,12,26,hour,34,56,tzinfo=timezone.utc))
+                page.evaluate("window.deskpet.openDrawer()")
+                page.locator('#clockFormat').select_option('24')
+                page.locator('#clockFormat').select_option('12')
+                page.evaluate("window.deskpet.closeDrawer()")
+                assert page.locator('#clkHM').inner_text() == f'{hour%12 or 12:02d}:34'
+                assert page.locator('#clkPeriod').inner_text() == expected
+                assert page.locator('#clkPeriod').is_visible()
+                assert page.evaluate("""() => {
+                  const c=document.querySelector('.clock').getBoundingClientRect(), p=document.querySelector('#clkPeriod').getBoundingClientRect();
+                  return p.left >= c.left && p.right <= c.right+1 && p.top >= c.top-1 && p.bottom <= c.bottom+1;
+                }""")
+            page.reload()
+            page.wait_for_function("window.deskpet !== undefined")
+            assert page.locator('#clockFormat').input_value() == '12'
+            assert page.locator('#clkPeriod').is_visible()
+            page.evaluate("window.deskpet.openDrawer()")
+            page.locator('#clockFormat').select_option('24')
+            assert page.locator('#clkHM').inner_text() == '23:34'
+            assert not page.locator('#clkPeriod').is_visible()
+            print(f'PASS {w}x{h} 12/24-hour clock, persistence and boundaries')
             page.close()
         browser.close()
 if __name__ == '__main__': main()

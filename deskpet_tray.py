@@ -28,7 +28,7 @@ def set_console(show):
         if show or count<=2:
             ctypes.windll.user32.ShowWindow(hwnd,5 if show else 0)
 
-def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None):
+def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None, sampler=None):
     import tkinter as tk
     from tkinter import ttk, messagebox
     import pystray
@@ -57,6 +57,8 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None)
         except OSError as exc:
             print("Startup registration failed:",exc,flush=True)
     busy=False
+    driver_busy=False
+    driver_marker=Path(data_dir)/'sensor-driver-prompted'
     qr_window=None
     exiting=False
 
@@ -189,6 +191,53 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None)
             if manual: messagebox.showerror("DeskPet 업데이트",str(exc))
             else: print("Update start failed:",exc,flush=True)
 
+    def setup_driver(manual=False):
+        nonlocal driver_busy
+        if not can_startup or sampler is None or not sampler.cpu_driver_needed():
+            if manual: messagebox.showinfo("CPU 온도", "추가 드라이버 설치가 필요하지 않거나 아직 센서 확인 중입니다. 콘솔에서 CPU Temp source를 확인하세요.")
+            return
+        if driver_busy: return
+        if not manual and driver_marker.exists(): return
+        try: driver_marker.write_text("1", encoding="ascii")
+        except OSError:
+            if not manual: return
+        if not messagebox.askyesno("CPU 온도 센서",
+                "CPU 온도 센서 접근에 공식 PawnIO 드라이버가 필요합니다.\n"
+                "공식 설치 파일을 다운로드하고 Windows 관리자 승인 화면을 표시할까요?\n"
+                "설치하지 않아도 PC 모니터는 계속 작동합니다."):
+            return
+        driver_busy=True
+        def task():
+            try:
+                from deskpet_sensors import install_driver
+                install_driver()
+                sampler.sensor_reader.restart()
+                post(lambda: driver_done(None))
+            except Exception as exc:
+                error=str(exc)
+                post(lambda: driver_done(error))
+        threading.Thread(target=task,daemon=True).start()
+
+    def driver_done(error):
+        nonlocal driver_busy
+        driver_busy=False
+        if exiting: return
+        if error: messagebox.showerror("CPU 온도 드라이버", error)
+        else: notify("드라이버 설치 완료. CPU 온도를 다시 확인합니다.")
+
+    def check_driver():
+        if exiting: return
+        if can_startup and not driver_marker.exists():
+            setup_driver()
+            root.after(15000,check_driver)
+
+    def show_sensor_licenses():
+        p=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parent))/"sensors"/"licenses"
+        if p.is_dir():
+            os.startfile(str(p))
+        else:
+            messagebox.showinfo("DeskPet", "라이선스는 GitHub 저장소 sensor/licenses에서 확인하세요.")
+
     img=make_icon(64)
     def item(label,fn,**kw):
         return pystray.MenuItem(label,lambda *_:post(fn),**kw)
@@ -197,6 +246,8 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None)
                      item("지금 업데이트 확인",lambda:check(True),enabled=can_update),
                      item("자동 업데이트",toggle,checked=lambda _: auto,enabled=can_update),
                      item("Windows 로그인 시 자동 실행",toggle_startup,checked=lambda _: startup,enabled=can_startup),
+                     item("CPU 온도 드라이버 설정",lambda:setup_driver(True),enabled=can_startup),
+                     item("센서 오픈소스 라이선스",show_sensor_licenses),
                      item("콘솔 보기",lambda:set_console(True)),
                      item("콘솔 숨기기",lambda:set_console(False)),
                      item("종료",quit_agent)))
@@ -219,6 +270,7 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None)
             set_console(False)
             if health_file: Path(health_file).write_text("ready",encoding="utf-8")
             root.after(15000,scheduled)
+            root.after(15000,check_driver)
         post(finish)
     try:
         icon.run_detached(setup=ready)

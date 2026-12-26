@@ -8,6 +8,7 @@ v4 adds one-time QR pairing with persistent per-device tokens:
   - PyInstaller: bundled index.html is read from sys._MEIPASS when present
 
 CPU temperature sources (in order):
+  0. Embedded LibreHardwareMonitor CPU-only helper on Windows
   1. LibreHardwareMonitor / OpenHardwareMonitor Remote Web Server (http://127.0.0.1:8085/data.json)
   2. psutil.sensors_temperatures() (Linux/macOS: coretemp, k10temp, zenpower, cpu_thermal ...)
   3. Windows WMI MSAcpi_ThermalZoneTemperature via PowerShell (light, cached 5s+)
@@ -34,6 +35,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import psutil
+from deskpet_sensors import SensorReader, needs_driver, driver_installed, helper_path, parse_reading
 
 # LibreHardwareMonitor Remote Web Server: bind it to 127.0.0.1:8085 (loopback only, no auth on that port).
 DEFAULT_LHM_URL = "http://127.0.0.1:8085/data.json"
@@ -559,7 +561,7 @@ class WmiThermalReader:
                "ForEach-Object { $_.CurrentTemperature }"]
         try:
             result = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
-                                    timeout=1.5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                    timeout=4.0, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (OSError, subprocess.SubprocessError):
             return None
         best = None
@@ -598,11 +600,19 @@ class Sampler:
         self.cpu_temp_sampled_at = None
         self._reported_source = None
         self.wmi = WmiThermalReader()
+        self.sensor_reader = SensorReader()
+        self.sensor_status = 'not_bundled'
         self.session_id = secrets.token_hex(8)
 
     def read_cpu_temp(self):
         if not self.cpu_temp_enabled:
             return None, "unavailable", None
+        temp, label, self.sensor_status = self.sensor_reader.read()
+        if temp is not None:
+            return temp, 'embedded_lhm', label
+        if self.sensor_status == 'driver_missing' and driver_installed() is True:
+            self.sensor_reader.restart()
+            self.sensor_status = 'waiting'
         if self.lhm_url:
             temp, label = read_lhm_cpu_temp(self.lhm_url)
             if temp is not None:
@@ -614,6 +624,9 @@ class Sampler:
         if temp is not None:
             return temp, "wmi", "WMI ThermalZone"
         return None, "unavailable", None
+
+    def cpu_driver_needed(self):
+        return needs_driver(self.sensor_status, self.cpu_temp_source, driver_installed())
 
     def cpu_temp_loop(self):
         while not self.stop.is_set():
@@ -666,6 +679,20 @@ class Sampler:
 
 
 def main():
+    if sys.argv[1:] == ["--sensor-self-test"]:
+        helper = helper_path()
+        if not helper:
+            raise SystemExit("Embedded sensor helper is missing")
+        subprocess.run([str(helper), "--self-test"], check=True, timeout=20,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        result = subprocess.run([str(helper), "--once"], capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", check=True, timeout=30,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        reading = next((v for l in result.stdout.splitlines() if (v := parse_reading(l)) is not None), None)
+        if reading is None:
+            raise SystemExit("Embedded sensor helper returned no valid reading")
+        print("Embedded sensor helper verified:", reading[2], flush=True)
+        return
     if len(sys.argv) == 3 and sys.argv[1] == "--apply-update":
         from deskpet_tray import set_console
         from deskpet_update import apply_update
@@ -887,7 +914,7 @@ def main():
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                run_tray(data_dir, stop, server, pair_urls, sys.argv[1:], args.update_health_file)
+                run_tray(data_dir, stop, server, pair_urls, sys.argv[1:], args.update_health_file, sampler)
             except Exception as exc:
                 set_console(True)
                 print("Tray unavailable:", exc, flush=True)
@@ -905,6 +932,7 @@ def main():
         pass
     finally:
         stop.set()
+        sampler.sensor_reader.close()
         server.server_close()
 
 

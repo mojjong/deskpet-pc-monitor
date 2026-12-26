@@ -189,6 +189,9 @@ body.night #pet{filter: drop-shadow(0 0 16px rgba(255,160,70,.14))}
   transition: color .5s, text-shadow .5s;
 }
 body.night .clock{text-shadow: 0 0 22px rgba(255,170,80,.20)}
+.clock-tail{position:relative;display:inline-flex;align-items:baseline}
+.clock .clk-period{position:absolute;bottom:100%;left:.16em;color:var(--accent);font-size:.19em;line-height:1;letter-spacing:.02em;font-weight:700}
+.clock .clk-period[hidden]{display:none}
 .clock .clk-ss{
   font-size:.41em; font-weight:600; letter-spacing:-.02em;
   color: var(--accent); opacity:.9; margin-left:.06em;
@@ -841,7 +844,7 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
 
       <section class="panel" aria-label="시계와 상태">
         <div class="clock-wrap">
-          <div class="clock" id="clock" aria-label="현재 시각"><span id="clkHM">18:09</span><span id="clkSS" class="clk-ss">:44</span></div>
+          <div class="clock" id="clock" aria-label="현재 시각"><span id="clkHM">18:09</span><span class="clock-tail"><span id="clkPeriod" class="clk-period" hidden></span><span id="clkSS" class="clk-ss">:44</span></span></div>
           <div class="date-row">
             <div class="date-line"><span id="clkDate">2026년 12월 25일</span><span class="wk" id="clkWk">금요일</span></div>
             <div class="mode-switch" id="modeSwitch" role="group" aria-label="패널 모드" hidden>
@@ -1084,6 +1087,13 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
         <div class="card" id="displayCard" style="order:3">
           <h3>화면 · 절전</h3>
           <label class="set-row">
+            <span class="lbl">시간 표시</span>
+            <select id="clockFormat" aria-label="시간 표시 형식" style="background:#162d2b;color:#d5e8d6;border:1px solid #41635a;border-radius:5px;padding:5px;max-width:55%">
+              <option value="24">24시간</option>
+              <option value="12">AM / PM</option>
+            </select>
+          </label>
+          <label class="set-row">
             <span class="lbl">야간 자동 <small>23:00–07:00 · <span id="nightNow">지금: 낮</span></small></span>
             <input type="checkbox" id="chkNightAuto">
           </label>
@@ -1233,6 +1243,7 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
   var DEFAULTS = {
     v: 1,
     nightMode: 'auto',          // auto (23-07) | day | night
+    clockFormat: '24',
     shiftEnabled: true,
     stage: 'adult',             // egg | baby | child | adult
     fx: { busyOn: true, hotOn: true, busyColor: '#ffc36a', hotColor: '#ff5a4a', bright: 100, speed: 12, width: 2 },
@@ -1257,6 +1268,7 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
       var o = JSON.parse(raw);
       if (!o || typeof o !== 'object') return s;
       if (o.nightMode === 'auto' || o.nightMode === 'day' || o.nightMode === 'night') s.nightMode = o.nightMode;
+      if (o.clockFormat === '12' || o.clockFormat === '24') s.clockFormat = o.clockFormat;
       if (typeof o.shiftEnabled === 'boolean') s.shiftEnabled = o.shiftEnabled;
       if (o.stage === 'egg' || o.stage === 'baby' || o.stage === 'child' || o.stage === 'adult') s.stage = o.stage;
       if (o.fx && typeof o.fx === 'object'){
@@ -3440,7 +3452,11 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
     var sec = d.getSeconds();
     if (sec !== lastSec){
       lastSec = sec;
-      el.clkHM.textContent = pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+      var twelve = S.clockFormat === '12', hours = d.getHours();
+      el.clkHM.textContent = pad2(twelve ? (hours % 12 || 12) : hours) + ':' + pad2(d.getMinutes());
+      var period = byId('clkPeriod');
+      period.hidden = !twelve;
+      period.textContent = twelve ? (hours < 12 ? 'AM' : 'PM') : '';
       el.clkSS.textContent = ':' + pad2(sec);
       el.clkDate.textContent = d.getFullYear() + '년 ' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일';
       el.clkWk.textContent = WK[d.getDay()] + '요일';
@@ -3623,6 +3639,7 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
     applyPcFx();
   }
   function syncDrawer(){
+    byId('clockFormat').value = S.clockFormat;
     el.chkNightAuto.checked = (S.nightMode === 'auto');
     el.chkShift.checked = !!S.shiftEnabled;
     el.nightNow.textContent = '지금: ' + (isNight() ? '야간' : '낮');
@@ -3645,6 +3662,10 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
     syncPcDrawer();
     renderGifRows(true);
   }
+  byId('clockFormat').addEventListener('change', function(){
+    S.clockFormat = this.value === '12' ? '12' : '24';
+    saveSettings(); lastSec = -1; tickClock();
+  });
   el.cornerBtn.addEventListener('click', openDrawer);
   el.keyMenu.addEventListener('click', function(){ if (el.drawer.hidden) openDrawer(); else closeDrawer(); });
   el.drawerClose.addEventListener('click', closeDrawer);
@@ -3797,7 +3818,7 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
     saveSettings();
     stopPolling();
     PC.metrics = null; PC.state = 'normal'; PC.lastError = '';
-    renderBars(); renderStats(); renderStageSeg(); applyNight(); renderPanelMode();
+    renderBars(); renderStats(); renderStageSeg(); applyNight(); renderPanelMode(); lastSec = -1; tickClock();
     if (S.pc.source === 'live') startPolling(); else refreshSim();
     applyPcFx(); syncDrawer();
     toast('설정을 초기화했어요 · 연결과 GIF 유지');
