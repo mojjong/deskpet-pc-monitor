@@ -36,9 +36,12 @@
     'body.native-app .status-block,body.native-app .strip-block{padding-top:clamp(3px,1vh,7px)}',
     'body.native-app .sec-head{margin-bottom:clamp(3px,.75vh,6px)}',
     'body.native-app #nativeWeather{grid-column:2;grid-row:2;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;align-items:center;column-gap:clamp(4px,1vw,10px);row-gap:2px;max-width:clamp(100px,24vw,250px);padding:0;text-align:right;color:var(--text-2);font-size:clamp(11px,min(1.8vw,3.7vh),19px);line-height:1.05;white-space:normal}',
-    'body.native-app #nativeWeather .weather-name{grid-column:1;grid-row:1;align-self:end;font-weight:600}',
+    'body.native-app #nativeWeather .weather-meta{grid-column:1;grid-row:1/3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:0;text-align:center}',
+    'body.native-app #nativeWeather .weather-name{font-weight:600}',
+    'body.native-app #nativeWeather .weather-icon{width:clamp(18px,min(3.2vw,6.5vh),36px);height:clamp(18px,min(3.2vw,6.5vh),36px);flex:none;image-rendering:pixelated;image-rendering:crisp-edges;display:block}',
+    'body.native-app.night #nativeWeather .weather-icon{filter:sepia(1) saturate(1.4);opacity:.76}',
     'body.native-app #nativeWeather strong{grid-column:2;grid-row:1/3;font-family:var(--mono);font-size:clamp(24px,min(5.4vw,12.4vh),64px);color:var(--accent);font-weight:700;white-space:nowrap}',
-    'body.native-app #nativeWeather .weather-condition{grid-column:1;grid-row:2;align-self:start;font-size:.86em;overflow-wrap:anywhere;color:var(--text-2)}',
+    'body.native-app #nativeWeather .weather-condition{font-size:.86em;overflow-wrap:anywhere;color:var(--text-2)}',
     'body.native-app .screen .corner{top:2px;right:4px}',
     '@media(max-height:330px) and (orientation:landscape){body.native-app .panel{padding-top:24px;padding-bottom:6px;gap:3px}body.native-app .clock{font-size:clamp(36px,min(11.8vw,25vh),100px)}body.native-app .date-line{font-size:clamp(11px,4vh,14px)}body.native-app #nativeWeather strong{font-size:clamp(23px,min(5vw,11.8vh),40px)}body.native-app #pcStatus .pc-ram-row{padding:3px 8px}}'
   ].join('\n');
@@ -52,15 +55,73 @@
   weather.hidden = true;
   weather.addEventListener('click', function () { DeskPetNative.configureWeather(); });
   clockWrap.appendChild(weather);
+  // Original 16×16 pixel weather symbols: static, no external assets or animation.
+  function weatherIcon(condition) {
+    var kinds = {'맑음':'clear','구름 조금':'partly','흐림':'cloudy','안개':'fog','이슬비':'drizzle','비':'rain','눈':'snow','뇌우':'thunder'};
+    var kind = kinds[condition];
+    if (!kind) return null;
+    var canvas = document.createElement('canvas');
+    canvas.width = 16;
+    canvas.height = 16;
+    canvas.className = 'weather-icon';
+    canvas.setAttribute('data-kind', kind);
+    canvas.setAttribute('aria-hidden', 'true');
+    var ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    function rect(x,y,w,h,color) { ctx.fillStyle = color; ctx.fillRect(x,y,w,h); }
+    function sun(x,y) {
+      var yellow = '#ffe07b';
+      rect(x+6,y,2,2,yellow); rect(x+6,y+12,2,2,yellow);
+      rect(x,y+6,2,2,yellow); rect(x+12,y+6,2,2,yellow);
+      rect(x+2,y+2,2,2,yellow); rect(x+10,y+2,2,2,yellow);
+      rect(x+2,y+10,2,2,yellow); rect(x+10,y+10,2,2,yellow);
+      rect(x+5,y+3,4,8,yellow); rect(x+3,y+5,8,4,yellow);
+      rect(x+4,y+4,6,6,yellow);
+    }
+    function cloud(x,y) {
+      var light = '#c9e2dc', shade = '#789b94';
+      rect(x+4,y,5,7,light); rect(x+2,y+2,9,5,light);
+      rect(x+9,y+3,3,4,light); rect(x,y+4,13,3,light);
+      rect(x+1,y+7,11,1,shade);
+    }
+    if (kind === 'clear') sun(1,1);
+    else if (kind === 'partly') { sun(0,0); cloud(3,7); }
+    else if (kind === 'fog') {
+      cloud(1,1); rect(1,10,13,1,'#a9c5c0'); rect(3,13,12,1,'#a9c5c0');
+    } else {
+      cloud(1,kind==='cloudy'?4:0);
+      if (kind === 'rain' || kind === 'drizzle') {
+        var blue = '#7dc8ff';
+        rect(3,9,2,kind==='rain'?3:2,blue); rect(8,10,2,kind==='rain'?4:2,blue);
+        rect(12,9,2,kind==='rain'?3:2,blue);
+      } else if (kind === 'snow') {
+        var white = '#e9fbff';
+        rect(3,10,1,5,white); rect(1,12,5,1,white);
+        rect(11,9,1,5,white); rect(9,11,5,1,white);
+      } else if (kind === 'thunder') {
+        var bolt = '#ffe07b';
+        rect(8,7,3,3,bolt); rect(6,10,5,2,bolt);
+        rect(7,12,2,2,bolt); rect(6,14,2,2,bolt);
+      }
+    }
+    return canvas;
+  }
   window.deskpetNativeWeather = function (city, temp, condition, stale) {
     weather.hidden = !city;
     clockWrap.classList.toggle('weather-off', !city);
     weather.textContent = '';
     if (!city) return;
+    var meta = document.createElement('span');
+    meta.className = 'weather-meta';
     var name = document.createElement('span');
     name.className = 'weather-name';
     name.textContent = city;
-    weather.appendChild(name);
+    meta.appendChild(name);
+    if (typeof temp === 'number' && Number.isFinite(temp)) {
+      var symbol = weatherIcon(condition);
+      if (symbol) meta.appendChild(symbol);
+    }
+    weather.appendChild(meta);
     if (typeof temp === 'number') {
       var strong = document.createElement('strong');
       strong.textContent = temp + '°C';
@@ -69,7 +130,7 @@
     var detail = document.createElement('span');
     detail.className = 'weather-condition';
     detail.textContent = (condition || '날씨 정보 없음') + (stale ? ' · 이전' : '');
-    weather.appendChild(detail);
+    meta.appendChild(detail);
   };
   var display = document.getElementById('displayCard');
   // The footer is gone; explicit day/night control stays available inside Settings.

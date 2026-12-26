@@ -24,7 +24,7 @@ def main():
                     for (const id of ['pcCpuVal','pcGpuVal']) document.getElementById(id).innerHTML='100<small>%</small>';
                     for (const id of ['pcCpuTempVal','pcGpuTempVal']) document.getElementById(id).innerHTML='100<small>°C</small>';
                     let r=s=>{let e=document.querySelector(s);if(!e)return null;let a=e.getBoundingClientRect();return {font:parseFloat(getComputedStyle(e).fontSize),left:a.left,top:a.top,right:a.right,bottom:a.bottom,height:a.height,width:a.width,display:getComputedStyle(e).display}};
-                    return {footer:r('.bezel-bottom'),screen:r('.screen'),clock:r('.clock'),hm:r('#clkHM'),ss:r('#clkSS'),date:r('.date-row'),clockWrap:r('.clock-wrap'),weather:r('#nativeWeather'),pc:r('#pcStatus'),summary:r('#pcStrip'),menu:r('#cornerBtn'),cpu:r('#pcCardCpu'),gpu:r('#pcCardGpu'),ram:r('#pcCardRam'),usage:r('#pcCpuVal'),temp:r('#pcCpuTempVal'),weatherTemp:r('#nativeWeather strong')};
+                    return {footer:r('.bezel-bottom'),screen:r('.screen'),clock:r('.clock'),hm:r('#clkHM'),ss:r('#clkSS'),date:r('.date-row'),clockWrap:r('.clock-wrap'),weather:r('#nativeWeather'),pc:r('#pcStatus'),summary:r('#pcStrip'),menu:r('#cornerBtn'),cpu:r('#pcCardCpu'),gpu:r('#pcCardGpu'),ram:r('#pcCardRam'),usage:r('#pcCpuVal'),temp:r('#pcCpuTempVal'),weatherTemp:r('#nativeWeather strong'),weatherIcon:r('#nativeWeather .weather-icon')};
                 }""")
                 assert data['footer']['display']=='none', data
                 assert data['menu']['display']!='none', data
@@ -41,9 +41,30 @@ def main():
                     assert data['weather']['display']!='none', data
                     assert data['date']['right']<=data['weather']['left']+1, data
                     assert data['weatherTemp']['font']>=1.35*data['usage']['font'], data
+                    assert data['weatherIcon'] is not None and data['weatherIcon']['width']>=18, data
+                    assert data['weatherIcon']['right']<=data['weatherTemp']['left']+1, data
                     assert data['weather']['top']>=data['clock']['bottom']-1, data
                     assert data['weather']['bottom']<=data['pc']['top']+1, data
                 print(f"PASS {w}x{h} weather={weather} clock-PC gap={data['pc']['top']-data['clockWrap']['bottom']:.1f}px CPU card={data['cpu']['height']:.1f}px")
+            # All eight pixel weather states render a distinct, nonempty icon; no false
+            # weather symbol appears when a reading is unavailable.
+            icons = page.evaluate("""() => {
+                const kinds={'맑음':'clear','구름 조금':'partly','흐림':'cloudy','안개':'fog',
+                             '이슬비':'drizzle','비':'rain','눈':'snow','뇌우':'thunder'};
+                const seen = [];
+                for (const [condition,kind] of Object.entries(kinds)) {
+                    window.deskpetNativeWeather('현재 위치', -12, condition, false);
+                    const icon=document.querySelector('#nativeWeather .weather-icon');
+                    if (!icon || icon.dataset.kind!==kind ||
+                        !Array.from(icon.getContext('2d').getImageData(0,0,16,16).data).some((v,i)=>i%4===3 && v>0)) return [];
+                    seen.push(icon.toDataURL());
+                }
+                window.deskpetNativeWeather('현재 위치', null, '위치 권한 설정', false);
+                if(document.querySelector('#nativeWeather .weather-icon')) return [];
+                return seen;
+            }""")
+            assert len(set(icons))==8, icons
+            print(f'PASS {w}x{h} all 8 weather icons and missing-reading handling')
             # Exercise the real SIM RAM rendering, not just the presence of a DOM element.
             colors = []
             for percent in (46, 90):
