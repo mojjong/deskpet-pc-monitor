@@ -25,7 +25,7 @@ MOCK = r"""
       v:1,session_id:session,seq:mode === 'frozen' ? seq : ++seq,
       cpu:{usage_pct:20,temp_c:50},memory:{usage_pct:46},gpus:[],activity:{idle_s:0}
     }),{status:200});
-    if (mode === 'slow') return new Promise(resolve => setTimeout(() => resolve(sample()),4500));
+    if (mode === 'slow') return new Promise(resolve => setTimeout(() => resolve(sample()),4800));
     return Promise.resolve(sample());
   };
 })();
@@ -48,9 +48,9 @@ def main():
         advance(200)
         expect('live')
         page.evaluate("window.__mode='slow'")
-        advance(5000)
+        advance(5450)
         assert expect('retry')['metrics']['cpu'] == 20
-        advance(1200)
+        advance(1000)
         expect('live')
         page.evaluate("window.__mode='fail'")
         advance(9000)
