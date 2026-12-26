@@ -35,7 +35,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import psutil
-from deskpet_sensors import SensorReader, needs_driver, driver_installed, helper_path, parse_reading
+from deskpet_sensors import SensorReader, needs_driver, driver_installed, helper_paths, parse_reading
 
 # LibreHardwareMonitor Remote Web Server: bind it to 127.0.0.1:8085 (loopback only, no auth on that port).
 DEFAULT_LHM_URL = "http://127.0.0.1:8085/data.json"
@@ -602,6 +602,7 @@ class Sampler:
         self.wmi = WmiThermalReader()
         self.sensor_reader = SensorReader()
         self.sensor_status = 'not_bundled'
+        self.last_driver_installed = driver_installed()
         self.session_id = secrets.token_hex(8)
 
     def read_cpu_temp(self):
@@ -610,9 +611,12 @@ class Sampler:
         temp, label, self.sensor_status = self.sensor_reader.read()
         if temp is not None:
             return temp, 'embedded_lhm', label
-        if self.sensor_status == 'driver_missing' and driver_installed() is True:
-            self.sensor_reader.restart()
-            self.sensor_status = 'waiting'
+        if self.sensor_status == 'driver_missing':
+            installed = driver_installed()
+            if installed is True and self.last_driver_installed is False:
+                self.sensor_reader.restart()
+                self.sensor_status = 'waiting'
+            self.last_driver_installed = installed
         if self.lhm_url:
             temp, label = read_lhm_cpu_temp(self.lhm_url)
             if temp is not None:
@@ -637,10 +641,10 @@ class Sampler:
                 self.cpu_temp_source = source
                 self.cpu_temp_label = label
                 self.cpu_temp_sampled_at = datetime.now(timezone.utc).isoformat()
-            key = (source, label)
+            key = (source, label, self.sensor_status)
             if self._reported_source is None or key != self._reported_source:
                 self._reported_source = key
-                print(describe_cpu_temp_source(source, label), flush=True)
+                print(describe_cpu_temp_source(source, label) + f' | helper: {self.sensor_status}', flush=True)
             self.stop.wait(max(0.1, 2 - (time.monotonic() - started)))
 
     def gpu_loop(self):
@@ -679,19 +683,33 @@ class Sampler:
 
 
 def main():
-    if sys.argv[1:] == ["--sensor-self-test"]:
-        helper = helper_path()
-        if not helper:
+    if sys.argv[1:] in (["--sensor-self-test"], ["--sensor-self-test", "--strict"]):
+        helpers = helper_paths()
+        if not helpers:
             raise SystemExit("Embedded sensor helper is missing")
-        subprocess.run([str(helper), "--self-test"], check=True, timeout=20,
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        result = subprocess.run([str(helper), "--once"], capture_output=True, text=True,
-                                encoding="utf-8", errors="replace", check=True, timeout=30,
-                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        reading = next((v for l in result.stdout.splitlines() if (v := parse_reading(l)) is not None), None)
-        if reading is None:
-            raise SystemExit("Embedded sensor helper returned no valid reading")
-        print("Embedded sensor helper verified:", reading[2], flush=True)
+        strict = "--strict" in sys.argv
+        passed = 0
+        for helper in helpers:
+            runtime = ".NET Framework" if helper.parent.name == "framework" else ".NET 8"
+            print(f"--- {runtime} ---", flush=True)
+            try:
+                subprocess.run([str(helper), "--self-test"], check=True, cwd=str(helper.parent), timeout=20,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                result = subprocess.run([str(helper), "--diagnose"], capture_output=True, text=True,
+                                        encoding="utf-8", errors="replace", check=True, cwd=str(helper.parent), timeout=30,
+                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                print(result.stdout.strip(), flush=True)
+                reading = next((v for l in result.stdout.splitlines() if (v := parse_reading(l)) is not None), None)
+                if reading is None:
+                    raise ValueError("No valid helper response")
+                print("Embedded sensor helper verified:", reading[2], flush=True)
+                passed += 1
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                print("Embedded sensor helper failed:", type(exc).__name__, flush=True)
+                if strict:
+                    raise
+        if not passed or (strict and passed != 2):
+            raise SystemExit("Embedded sensor helper check failed")
         return
     if len(sys.argv) == 3 and sys.argv[1] == "--apply-update":
         from deskpet_tray import set_console

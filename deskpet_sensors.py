@@ -15,10 +15,13 @@ DRIVER_URL = "https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/Pa
 DRIVER_SHA256 = "1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032"
 DRIVER_SIZE = 3410960
 
+def helper_paths():
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "sensors"
+    candidates = [base / "framework" / "DeskPetSensors.exe", base / "DeskPetSensors.exe"]
+    return [p for p in candidates if p.is_file()] if os.name == "nt" else []
+
 def helper_path():
-    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
-    path = base / "sensors" / "DeskPetSensors.exe"
-    return path if os.name == "nt" and path.is_file() else None
+    return next(iter(helper_paths()), None)
 
 def driver_installed():
     if os.name != "nt":
@@ -35,7 +38,13 @@ def driver_installed():
             continue
         except OSError:
             return None
-    return False
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Services\PawnIO"):
+            return True   # a shared driver may be registered without an uninstall record
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return None
 
 def parse_reading(line):
     try:
@@ -54,7 +63,11 @@ def parse_reading(line):
 
 class SensorReader:
     def __init__(self, path=None):
-        self.path = path if path is not None else helper_path()
+        self.paths = [path] if path is not None else helper_paths()
+        self.index = 0
+        self.path = self.paths[0] if self.paths else None
+        self.bad_samples = 0
+        self.reason = 'not_bundled' if not self.path else 'waiting'
         self.lock = threading.Lock()
         self.proc = None
         self.latest = None
@@ -70,6 +83,8 @@ class SensorReader:
                         if self.proc is not proc:
                             return
                         self.latest, self.received = result, time.monotonic()
+                        self.bad_samples = self.bad_samples + 1 if result[2] == 'unavailable' else 0
+                        self.reason = result[2]
         except (OSError, ValueError):
             pass
         finally:
@@ -79,6 +94,7 @@ class SensorReader:
     def _close_locked(self):
         proc, self.proc = self.proc, None
         self.latest, self.received = None, 0.0
+        self.bad_samples = 0
         if proc is not None:
             try:
                 proc.terminate()
@@ -95,28 +111,46 @@ class SensorReader:
         with self.lock:
             self._close_locked()
             self.next_start = 0.0
+            self.index = 0
+            self.path = self.paths[0] if self.paths else None
+            self.reason = 'waiting'
+
+    def _switch_locked(self):
+        if self.index + 1 >= len(self.paths):
+            return False
+        self._close_locked()
+        self.index += 1
+        self.path = self.paths[self.index]
+        self.next_start = 0.0
+        self.reason = 'runtime_fallback'
+        return True
 
     def read(self):
         if not self.path:
             return None, None, "not_bundled"
         with self.lock:
             now = time.monotonic()
+            if self.proc is not None and self.bad_samples >= 3 and self.index + 1 < len(self.paths):
+                self._switch_locked()
             if self.proc is not None and (self.proc.poll() is not None or now - (self.received or self.started) > 15):
-                self._close_locked()
-                self.next_start = now + 15
+                if not self._switch_locked():
+                    self._close_locked()
+                    self.reason = 'helper_exit_or_timeout'
+                    self.next_start = now + 15
             if self.proc is None and now >= self.next_start:
                 try:
                     self.proc = subprocess.Popen([str(self.path), "--parent", str(os.getpid())],
-                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, cwd=str(self.path.parent),
                         text=True, encoding="utf-8", errors="replace",
                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                     self.started = now
                     threading.Thread(target=self._read_lines, args=(self.proc,), daemon=True).start()
                 except OSError:
-                    self.next_start = now + 30
+                    self.reason = 'helper_launch_failed'
+                    if not self._switch_locked(): self.next_start = now + 30
             if self.latest and now - self.received <= 10:
                 return self.latest
-            return None, None, "waiting"
+            return None, None, self.reason
 
 def needs_driver(status, source, installed):
     return status == "driver_missing" and source not in ("embedded_lhm", "lhm") and installed is False

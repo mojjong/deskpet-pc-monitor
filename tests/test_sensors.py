@@ -34,6 +34,22 @@ class SensorTests(unittest.TestCase):
              patch.object(agent,"read_psutil_cpu_temp",return_value=(None,None)), \
              patch.object(sampler.wmi,"read",return_value=45):
             self.assertEqual(sampler.read_cpu_temp(),(45,"wmi","WMI ThermalZone"))
+    def test_switch_runtime_after_unavailable(self):
+        from unittest.mock import MagicMock
+        with patch.object(s,"helper_paths",return_value=[Path("framework/DeskPetSensors.exe"),Path("DeskPetSensors.exe")]):
+            runner=s.SensorReader()
+            proc=MagicMock()
+            proc.poll.return_value=None
+            runner.proc=proc
+            runner.started=s.time.monotonic()
+            runner.latest=(None,None,"unavailable")
+            runner.received=s.time.monotonic()
+            runner.bad_samples=3
+            with patch.object(s.subprocess,"Popen",side_effect=OSError):
+                runner.read()
+            self.assertEqual(runner.index,1)
+            self.assertEqual(runner.path,Path("DeskPetSensors.exe"))
+            proc.terminate.assert_called_once()
     def test_install_not_repeated(self):
         with patch.object(s,"driver_installed",return_value=True), patch.object(s.urllib.request,"urlopen") as dl:
             with self.assertRaises(RuntimeError): s.install_driver()

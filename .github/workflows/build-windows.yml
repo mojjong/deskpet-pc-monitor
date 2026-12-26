@@ -30,16 +30,22 @@ jobs:
       - name: Build embedded CPU sensor helper
         shell: pwsh
         run: |
-          dotnet publish sensor/DeskPetSensors.csproj -c Release -r win-x64 --self-contained true -o build/sensors
+          dotnet publish sensor/DeskPetSensors.csproj -c Release -f net8.0-windows -r win-x64 --self-contained true -o build/sensors
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item sensor/licenses -Destination build/sensors/licenses -Recurse -Force
           python scripts/collect-sensor-licenses.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & build/sensors/DeskPetSensors.exe --self-test
+          dotnet publish sensor/DeskPetSensors.csproj -c Release -f net472 --self-contained false -o build/sensors/framework
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $reading = & build/sensors/DeskPetSensors.exe --once | ConvertFrom-Json
-          if ($reading.status -notin @('ok','driver_missing','unavailable')) { throw "Invalid sensor response" }
-          Write-Host "CI sensor result: $($reading.status)"
+          python scripts/collect-sensor-licenses.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($helper in @("build/sensors/DeskPetSensors.exe", "build/sensors/framework/DeskPetSensors.exe")) {
+            & $helper --self-test
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $reading = & $helper --once | ConvertFrom-Json
+            if ($reading.status -notin @('ok','driver_missing','unavailable')) { throw "Invalid sensor response" }
+            Write-Host "$helper : $($reading.status)"
+          }
       - name: Test sensor fallback and opt-in policy
         run: python tests/test_sensors.py
       - name: Embed version and pinned public certificate fingerprint
@@ -60,7 +66,7 @@ jobs:
         shell: pwsh
         run: if ((Get-Item dist/DeskPetAgent.exe).Length -gt 100MB) { throw "EXE exceeds existing updater limit" }
       - name: Verify embedded helper inside EXE
-        run: dist/DeskPetAgent.exe --sensor-self-test
+        run: dist/DeskPetAgent.exe --sensor-self-test --strict
       - name: Verify packaged EXE
         run: python tests/smoke_test.py --exe dist/DeskPetAgent.exe
       - name: Verify tray startup and server lifecycle

@@ -140,3 +140,9 @@ APK 설정 메뉴의 **앱 업데이트**에서 GitHub 베타/정식 버전을 �
 - 내장 센서가 드라이버 없음을 보고하고 기존 LHM 센서도 사용할 수 없을 때만 최초 한 번 트레이 설치 안내를 표시합니다. 사용자가 승인하면 공식 PawnIO 2.2.0 설치 파일을 직접 내려받아 고정 길이·SHA-256·Authenticode 검증 후 설치 프로그램에만 관리자 승인을 요청합니다. 설치 실패/거부 시에도 모니터는 계속 실행되며, 트레이 **CPU 온도 드라이버 설정**에서 수동 재시도할 수 있습니다. 보안 기능을 끄지 마세요. 하드웨어/드라이버/권한 제약이 있으면 온도가 표시되지 않을 수 있습니다.
 - LibreHardwareMonitor 라이선스 및 포함 모듈 고지는 [sensor/licenses](sensor/licenses)에 있습니다. 원본 [v0.9.6 소스](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6), 공식 [PawnIO 설치 파일](https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0). PawnIO 설치기는 EXE에 재배포하지 않습니다.
 - 화면 · 절전 → 시간 표시에서 24시간제 또는 AM/PM 12시간제를 선택할 수 있으며, 선택은 기기별 저장됩니다. 야간 시간 조건은 그대로 유지합니다.
+
+## CPU 센서 호환성 및 진단 · beta.17
+
+- 공식 LibreHardwareMonitor 일반 ZIP과 같은 .NET Framework 4.7.2 대상 센서 모듈을 우선 사용합니다(Windows 10/11 내장 호환 런타임). 읽기 실패/실행 실패 시 기존 내장 .NET 8 모듈로 자동 대체합니다. 실제 센서가 없으면 기존 WMI 등으로 대체하고 온도를 임의로 만들지 않습니다. Distance to TjMax는 온도값으로 사용하지 않습니다.
+- 드라이버 서비스 등록도 확인해 이미 PawnIO가 등록된 PC에서 중복 설치하지 않습니다. 기존 드라이버를 삭제하거나 보안 기능을 변경하지 않습니다.
+- `DeskPetAgent.exe --sensor-self-test`는 두 모듈의 런타임, PawnIO 버전, CPU 모델/센서 이름과 값, CPU 구조, 초기화/읽기 실패 단계와 예외 종류를 출력합니다. 주소/페어링 토큰은 출력하지 않습니다.

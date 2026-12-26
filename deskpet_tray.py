@@ -194,7 +194,10 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None,
     def setup_driver(manual=False):
         nonlocal driver_busy
         if not can_startup or sampler is None or not sampler.cpu_driver_needed():
-            if manual: messagebox.showinfo("CPU 온도", "추가 드라이버 설치가 필요하지 않거나 아직 센서 확인 중입니다. 콘솔에서 CPU Temp source를 확인하세요.")
+            if manual:
+                from deskpet_sensors import driver_installed
+                state = driver_installed()
+                messagebox.showinfo("CPU 온도", ("PawnIO 드라이버가 이미 등록되어 있습니다. 중복 설치하지 않습니다." if state is True else "추가 드라이버 설치가 필요하지 않거나 아직 센서를 확인 중입니다.") + "\n센서 상태: " + (str(sampler.sensor_status) if sampler else "unknown"))
             return
         if driver_busy: return
         if not manual and driver_marker.exists(): return
