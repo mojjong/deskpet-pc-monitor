@@ -58,6 +58,8 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None,
             print("Startup registration failed:",exc,flush=True)
     busy=False
     driver_busy=False
+    bridge_busy=False
+    permission_marker=Path(data_dir)/'sensor-permission-prompted-v1'
     driver_marker=Path(data_dir)/'sensor-driver-prompted'
     qr_window=None
     exiting=False
@@ -228,10 +230,49 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None,
         if error: messagebox.showerror("CPU 온도 드라이버", error)
         else: notify("드라이버 설치 완료. CPU 온도를 다시 확인합니다.")
 
+    def setup_permission(manual=False, remove=False):
+        nonlocal bridge_busy
+        if not can_startup or sampler is None or bridge_busy:
+            return
+        from deskpet_sensors import driver_installed
+        if not remove and driver_installed() is not True:
+            if manual: setup_driver(True)
+            return
+        if not manual and (sampler.sensor_status != "permission_required" or sampler.cpu_temp_source == "lhm" or permission_marker.exists()):
+            return
+        try: permission_marker.write_text("1",encoding="ascii")
+        except OSError:
+            if not manual: return
+        msg = ("자동 CPU 온도 수집 작업을 제거할까요? 관리자 승인이 필요합니다." if remove else
+               "CPU 온도 수집 전용 모듈을 Program Files에 설치하고 로그인 시 자동 실행합니다.\n"
+               "최초 1회 관리자 승인이 필요하며 DeskPet 네트워크 서버는 일반 권한으로 유지됩니다.\n"
+               "현재 로그인한 관리자 계정으로 승인해 주세요. 진행할까요?")
+        if not messagebox.askyesno("CPU 온도 권한",msg): return
+        bridge_busy=True
+        def task():
+            try:
+                from deskpet_sensor_bridge import setup_bridge
+                setup_bridge(remove)
+                sampler.sensor_reader.restart()
+                post(lambda: bridge_done(None, remove))
+            except Exception as exc:
+                error=str(exc)
+                post(lambda: bridge_done(error, remove))
+        threading.Thread(target=task,daemon=True).start()
+
+    def bridge_done(error, remove):
+        nonlocal bridge_busy
+        bridge_busy=False
+        if exiting: return
+        if error: messagebox.showerror("CPU 온도 권한", error)
+        else: notify("CPU 온도 자동 수집 해제" if remove else "CPU 온도 권한 설정 완료. 센서를 확인합니다.")
+
     def check_driver():
         if exiting: return
-        if can_startup and not driver_marker.exists():
-            setup_driver()
+        if can_startup:
+            if not driver_marker.exists():
+                setup_driver()
+            setup_permission()
             root.after(15000,check_driver)
 
     def show_sensor_licenses():
@@ -250,6 +291,8 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None,
                      item("자동 업데이트",toggle,checked=lambda _: auto,enabled=can_update),
                      item("Windows 로그인 시 자동 실행",toggle_startup,checked=lambda _: startup,enabled=can_startup),
                      item("CPU 온도 드라이버 설정",lambda:setup_driver(True),enabled=can_startup),
+                     item("CPU 온도 권한 설정",lambda:setup_permission(True),enabled=can_startup),
+                     item("CPU 온도 자동 수집 해제",lambda:setup_permission(True,True),enabled=can_startup),
                      item("센서 오픈소스 라이선스",show_sensor_licenses),
                      item("콘솔 보기",lambda:set_console(True)),
                      item("콘솔 숨기기",lambda:set_console(False)),
@@ -282,3 +325,4 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None,
     finally:
         icon.stop()
         root.destroy()
+

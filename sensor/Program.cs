@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text.Json;
 using LibreHardwareMonitor.Hardware;
 using LibreHardwareMonitor.PawnIo;
@@ -41,6 +44,57 @@ if (args.Contains("--self-test")) {
     if (x.temp != 63 || y.temp != null || z.temp != 71) return 1;
     Console.WriteLine("PASS sensor selection");
     return 0;
+}
+// The scheduled task runs only the CPU reader; no HTTP, command input, or user-writable DLL path.
+if (args.Length == 1 && args[0] == "--bridge") {
+    if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator)) return 3;
+    Native.HideConsole();
+    string root = AppDomain.CurrentDomain.BaseDirectory;
+    string readingPath = Path.Combine(root, "reading.json");
+    string pendingPath = Path.Combine(root, "reading.tmp");
+    Computer? bridgeComputer = null;
+    while (true) {
+        try {
+            bool active = false;
+            try {
+                using (var activeEvent = EventWaitHandle.OpenExisting(@"Local\DeskPetSensorActive-v1"))
+                    active = activeEvent.WaitOne(0);
+            } catch (WaitHandleCannotBeOpenedException) { }
+            catch (UnauthorizedAccessException) { }
+            if (!active) {
+                if (bridgeComputer != null) { bridgeComputer.Close(); bridgeComputer = null; }
+                if (File.Exists(readingPath)) File.Delete(readingPath);
+                Thread.Sleep(5000);
+                continue;
+            }
+            bool installed = PawnIo.IsInstalled;
+            if (bridgeComputer == null) {
+                bridgeComputer = new Computer();
+                bridgeComputer.Open();
+                bridgeComputer.IsCpuEnabled = true;
+                Thread.Sleep(500);
+            }
+            var best = bridgeComputer.Hardware.Where(h => h.HardwareType == HardwareType.Cpu)
+                .Select(h => Pick(Collect(h))).Where(x => x.temp.HasValue)
+                .OrderByDescending(x => x.temp).FirstOrDefault();
+            var status = best.temp.HasValue ? "ok" : installed ? "unavailable" : "driver_missing";
+            File.WriteAllText(pendingPath, JsonSerializer.Serialize(new { temp_c = best.temp, label = best.label, status }));
+            // A short read by the unprivileged agent can hold the old file open.
+            for (int retry = 0; retry < 3; retry++) {
+                try {
+                    if (File.Exists(readingPath)) File.Replace(pendingPath, readingPath, null);
+                    else File.Move(pendingPath, readingPath);
+                    break;
+                } catch (IOException) { Thread.Sleep(50); }
+            }
+        } catch {
+            try { bridgeComputer?.Close(); } catch { }
+            bridgeComputer = null;
+            try { File.Delete(readingPath); } catch { }
+            Thread.Sleep(10000);
+        }
+        Thread.Sleep(3000);
+    }
 }
 bool diagnostic = args.Contains("--diagnose");
 bool once = args.Contains("--once") || diagnostic;
@@ -96,3 +150,10 @@ try {
     parent?.Dispose();
 }
 return 0;
+
+
+internal static class Native {
+    [DllImport("kernel32.dll")] private static extern IntPtr GetConsoleWindow();
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    internal static void HideConsole() { var h = GetConsoleWindow(); if (h != IntPtr.Zero) ShowWindow(h, 0); }
+}

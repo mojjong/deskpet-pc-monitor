@@ -125,6 +125,7 @@ def fetch_update(data_dir, blocked=None):
     try:
         with open_url(root+"DeskPetAgent.exe") as r, tmp.open("wb") as f:
             n = 0
+            began = time.monotonic()
             while True:
                 b = r.read(1024*1024)
                 if not b:
@@ -133,6 +134,8 @@ def fetch_update(data_dir, blocked=None):
                 if n > m["size"]:
                     raise ValueError("Update exceeds signed size")
                 f.write(b)
+                remaining = n / (1024 * 1024) - (time.monotonic() - began)
+                if remaining > 0: time.sleep(remaining)
         if tmp.stat().st_size != m["size"] or sha_file(tmp) != m["sha256"]:
             raise ValueError("Update integrity check failed")
         os.replace(tmp, staged)
@@ -249,3 +252,4 @@ def apply_update(plan_path):
         raise
     finally:
         if temp: temp.unlink(missing_ok=True)
+

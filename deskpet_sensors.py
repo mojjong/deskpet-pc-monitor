@@ -10,6 +10,14 @@ import tempfile
 import threading
 import time
 import urllib.request
+from deskpet_sensor_bridge import bridge_read
+
+def is_admin():
+    if os.name != "nt": return False
+    import ctypes
+    try: return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except OSError: return False
+
 
 DRIVER_URL = "https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe"
 DRIVER_SHA256 = "1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032"
@@ -73,6 +81,17 @@ class SensorReader:
         self.latest = None
         self.started = self.received = 0.0
         self.next_start = 0.0
+        self.active_event = None
+
+    def _signal_active(self):
+        if self.active_event is not None: return
+        import ctypes
+        try:
+            k = ctypes.windll.kernel32
+            k.CreateEventW.restype = ctypes.c_void_p
+            k.CreateEventW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_wchar_p]
+            self.active_event = k.CreateEventW(None, 1, 1, r"Local\DeskPetSensorActive-v1") or None
+        except (OSError, AttributeError): pass
 
     def _read_lines(self, proc):
         try:
@@ -106,6 +125,10 @@ class SensorReader:
     def close(self):
         with self.lock:
             self._close_locked()
+            if self.active_event is not None:
+                import ctypes
+                ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(self.active_event))
+                self.active_event = None
 
     def restart(self):
         with self.lock:
@@ -126,12 +149,27 @@ class SensorReader:
         return True
 
     def read(self):
+        if os.name == "nt":
+            self._signal_active()
+            bridge = bridge_read()
+            if bridge is not None and bridge[2] == "ok":
+                with self.lock:
+                    self._close_locked()
+                return bridge
         if not self.path:
             return None, None, "not_bundled"
+        if os.name == "nt" and driver_installed() is True and not is_admin():
+            with self.lock:
+                self._close_locked()
+            return None, None, "permission_required"
         with self.lock:
             now = time.monotonic()
             if self.proc is not None and self.bad_samples >= 3 and self.index + 1 < len(self.paths):
                 self._switch_locked()
+            if self.proc is not None and self.bad_samples >= 3 and self.index + 1 >= len(self.paths):
+                self._close_locked()
+                self.reason = 'unavailable'
+                self.next_start = now + 60
             if self.proc is not None and (self.proc.poll() is not None or now - (self.received or self.started) > 15):
                 if not self._switch_locked():
                     self._close_locked()
@@ -182,3 +220,4 @@ def install_driver():
             env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=600)
         if result.returncode != 0 or driver_installed() is not True:
             raise RuntimeError("공식 드라이버 설치를 완료하지 못했습니다 (취소/서명/설치 상태 확인).")
+

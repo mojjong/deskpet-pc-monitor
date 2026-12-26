@@ -2,10 +2,14 @@
 import sys
 from pathlib import Path
 import unittest
+import tempfile
+import os
+import time
 from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import deskpet_sensors as s
+import deskpet_sensor_bridge as bridge
 import deskpet_agent as agent
 
 class SensorTests(unittest.TestCase):
@@ -50,6 +54,28 @@ class SensorTests(unittest.TestCase):
             self.assertEqual(runner.index,1)
             self.assertEqual(runner.path,Path("DeskPetSensors.exe"))
             proc.terminate.assert_called_once()
+    def test_protected_reading(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            self.assertIsNone(bridge.bridge_read(root))
+            p=root/"reading.json"
+            p.write_text('{"temp_c":55,"label":"CPU Package","status":"ok"}')
+            self.assertEqual(bridge.bridge_read(root), (55.0,"CPU Package","ok"))
+            os.utime(p,(time.time()-30,time.time()-30))
+            self.assertIsNone(bridge.bridge_read(root))
+            p.write_text("x"*2049)
+            self.assertIsNone(bridge.bridge_read(root))
+    def test_permission_policy(self):
+        runner=s.SensorReader(Path("DeskPetSensors.exe"))
+        with patch.object(s.os,"name","nt"), patch.object(s,"bridge_read",return_value=None), \
+             patch.object(s,"driver_installed",return_value=True), patch.object(s,"is_admin",return_value=False), \
+             patch.object(s.subprocess,"Popen") as start:
+            self.assertEqual(runner.read(), (None,None,"permission_required"))
+            start.assert_not_called()
+        with patch.object(s.os,"name","nt"), patch.object(s,"bridge_read",return_value=(54,"CPU Package","ok")), \
+             patch.object(s.subprocess,"Popen") as start:
+            self.assertEqual(runner.read(),(54,"CPU Package","ok"))
+            start.assert_not_called()
     def test_install_not_repeated(self):
         with patch.object(s,"driver_installed",return_value=True), patch.object(s.urllib.request,"urlopen") as dl:
             with self.assertRaises(RuntimeError): s.install_driver()
@@ -63,3 +89,4 @@ class SensorTests(unittest.TestCase):
             run.assert_not_called()
 
 if __name__ == "__main__": unittest.main()
+

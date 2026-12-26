@@ -46,6 +46,10 @@ jobs:
             if ($reading.status -notin @('ok','driver_missing','unavailable')) { throw "Invalid sensor response" }
             Write-Host "$helper : $($reading.status)"
           }
+      - name: Pin protected sensor files
+        run: python scripts/generate-sensor-manifest.py
+      - name: Verify protected CPU task setup (Windows CI)
+        run: python tests/test_sensor_setup_windows.py
       - name: Test sensor fallback and opt-in policy
         run: python tests/test_sensors.py
       - name: Embed version and pinned public certificate fingerprint
@@ -84,4 +88,5 @@ jobs:
             dist/DeskPetAgent.exe
             dist/DeskPetAgent.exe.sha256
           if-no-files-found: error
+
 

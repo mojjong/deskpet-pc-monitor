@@ -594,6 +594,8 @@ class Sampler:
         self.gpu_enabled = gpu_enabled
         self.cpu_temp_enabled = cpu_temp_enabled
         self.lhm_url = lhm_url or ""
+        self.lhm_next_try = 0.0
+        self.lhm_cached = (None, None)
         self.cpu_temp = None
         self.cpu_temp_source = "unavailable"
         self.cpu_temp_label = None
@@ -618,7 +620,11 @@ class Sampler:
                 self.sensor_status = 'waiting'
             self.last_driver_installed = installed
         if self.lhm_url:
-            temp, label = read_lhm_cpu_temp(self.lhm_url)
+            now = time.monotonic()
+            if now >= self.lhm_next_try:
+                self.lhm_cached = read_lhm_cpu_temp(self.lhm_url)
+                self.lhm_next_try = now + (3 if self.lhm_cached[0] is not None else 15)
+            temp, label = self.lhm_cached
             if temp is not None:
                 return temp, "lhm", label
         temp, label = read_psutil_cpu_temp()
@@ -654,7 +660,8 @@ class Sampler:
             with self.lock:
                 self.gpus, self.gpu_status = gpus, status
                 self.gpu_sampled_at = datetime.now(timezone.utc).isoformat()
-            self.stop.wait(max(0.1, 2 - (time.monotonic() - started)))
+            interval = 4 if status == "ok" else 15
+            self.stop.wait(max(0.1, interval - (time.monotonic() - started)))
 
     def run(self):
         psutil.cpu_percent(interval=None)
@@ -721,6 +728,7 @@ def main():
     parser.add_argument("--bind", default="0.0.0.0", help="IPv4 bind address; use 127.0.0.1 for PC-only test")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--html", type=Path, help="Optional existing single HTML file with same-origin polling")
+    parser.add_argument("--no-cpu-temp", action="store_true", help="Disable CPU temperature polling for troubleshooting")
     parser.add_argument("--no-gpu", action="store_true", help="Disable GPU query, e.g. laptop battery testing")
     parser.add_argument("--no-auth", action="store_true",
                         help="DEV/TEST ONLY: skip Bearer token check for a short URL on a trusted LAN/Tailscale (never on shared/public Wi-Fi)")
@@ -766,7 +774,7 @@ def main():
         pairing = Pairing()
         pair_code = pairing.issue()
     stop = threading.Event()
-    sampler = Sampler(stop, not args.no_gpu, lhm_url=args.lhm_url)
+    sampler = Sampler(stop, not args.no_gpu, lhm_url=args.lhm_url, cpu_temp_enabled=not args.no_cpu_temp)
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, status, body, mime):
@@ -844,7 +852,8 @@ def main():
     threading.Thread(target=sampler.run, daemon=True).start()
     if sampler.gpu_enabled:
         threading.Thread(target=sampler.gpu_loop, daemon=True).start()
-    threading.Thread(target=sampler.cpu_temp_loop, daemon=True).start()
+    if sampler.cpu_temp_enabled:
+        threading.Thread(target=sampler.cpu_temp_loop, daemon=True).start()
     print("LAN/Tailscale only; allow Windows Firewall on Private networks only.", flush=True)
     addresses = ["127.0.0.1"]
     iface_by_addr = {}
@@ -956,3 +965,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
