@@ -351,36 +351,50 @@ class MainActivity : Activity() {
 
     private fun metrics(): WebResourceResponse {
         val current = connection ?: return reply(401, """{"error":"not_paired"}""")
-        return try {
-            val req = Request.Builder().url(current.origin.newBuilder().addPathSegments("api/v1/metrics").build())
-                .header("Authorization", "Bearer ${current.token}")
-                .header("Cache-Control", "no-store").build()
-            http.newCall(req).execute().use { res ->
-                if (res.code in 300..399) return reply(502, """{"error":"redirect_blocked"}""")
-                val bytes = readLimited(res.body)
-                val code = res.code
-                WebResourceResponse("application/json", "UTF-8", code, "PC response",
-                    mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(bytes))
+        val started = android.os.SystemClock.elapsedRealtime()
+        val req = Request.Builder().url(current.origin.newBuilder().addPathSegments("api/v1/metrics").build())
+            .header("Authorization", "Bearer ${current.token}")
+            .header("Cache-Control", "no-store")
+            .header("Connection", "close").build()
+        var recovered = ""
+        for (attempt in 0..1) {
+            try {
+                val remaining = 5000L - (android.os.SystemClock.elapsedRealtime() - started)
+                if (remaining <= 0) return reply(504, """{"error":"pc_timeout"}""")
+                val call = http.newCall(req)
+                call.timeout().timeout(remaining, TimeUnit.MILLISECONDS)
+                call.execute().use { res ->
+                    if (res.code in 300..399) return reply(502, """{"error":"redirect_blocked"}""")
+                    val bytes = readLimited(res.body)
+                    val headers = mutableMapOf("Cache-Control" to "no-store")
+                    if (recovered.isNotEmpty()) headers["X-DeskPet-Recovered"] = recovered
+                    return WebResourceResponse("application/json", "UTF-8", res.code, "PC response",
+                        headers, ByteArrayInputStream(bytes))
+                }
+            } catch (e: Exception) {
+                val code = MetricsFailure.code(e)
+                val elapsed = android.os.SystemClock.elapsedRealtime() - started
+                // GET only: retry once for a fast connection failure. Never replay pairing POST.
+                // Keep both attempts inside the existing 5s deadline.
+                if (attempt == 0 && elapsed < 1500 && connection === current && MetricsFailure.retryable(code)) {
+                    recovered = code
+                    continue
+                }
+                android.util.Log.w("DeskPetNet", "metrics $code (${e.javaClass.simpleName}), ${elapsed}ms, attempt=${attempt+1}")
+                return reply(if (code == "pc_timeout") 504 else 503, """{"error":"$code"}""")
             }
-        } catch (_: java.io.InterruptedIOException) {
-            reply(504, """{"error":"pc_timeout"}""")
-        } catch (_: java.net.ConnectException) {
-            reply(503, """{"error":"pc_connection_refused"}""")
-        } catch (_: java.net.UnknownHostException) {
-            reply(503, """{"error":"pc_dns"}""")
-        } catch (_: Exception) {
-            reply(503, """{"error":"pc_unreachable"}""")
         }
+        return reply(503, """{"error":"pc_internal"}""")
     }
 
     private fun readLimited(body: ResponseBody?): ByteArray {
-        if (body == null) throw IOException("Missing response")
+        if (body == null) throw InvalidMetricsResponse("Missing response")
         val source = body.source()
         val buffer = Buffer()
         while (true) {
             val n = source.read(buffer, minOf(8192L, MAX_RESPONSE + 1 - buffer.size))
             if (n == -1L) return buffer.readByteArray()
-            if (buffer.size > MAX_RESPONSE) throw IOException("Response too large")
+            if (buffer.size > MAX_RESPONSE) throw InvalidMetricsResponse("Response too large")
         }
     }
 

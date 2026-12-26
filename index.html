@@ -1408,6 +1408,7 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
     delay: 1000, timer: 0, abort: null, polling: false,
     gen: 0, busy: false, kick: false,
     lastError: '', lastFault: '', lastFaultAt: 0, lastLatency: null, failures: 0, started: 0,
+    faultTimes: [], totalFailures: 0, recovered: 0, recoveredCode: '', unstableUntil: 0,
     lastSweatAt: -1e9, lastTurboAt: -1e9,
     watch: 0
   };
@@ -1589,7 +1590,7 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
     var off = PC.state === 'offline';
     var m = off ? null : PC.metrics;
     var ageMs = PC.lastFresh ? Math.max(0, performance.now() - PC.lastFresh) : Infinity;
-    var retry = !sim && !off && (PC.failures > 0 || ageMs >= PC_STALE_MS);
+    var retry = !sim && !off && (PC.failures >= 2 || ageMs >= PC_STALE_MS || performance.now() < PC.unstableUntil);
     var conn = sim ? 'sim' : (off ? 'offline' : (retry ? 'retry' : 'live'));
     var label = conn.toUpperCase();
     if (el.connChip){
@@ -1622,10 +1623,11 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
     if (el.liveMsg && !sim){
       var msg = '';
       if (off) msg = PC.lastError ? ('연결 안 됨 · ' + PC.lastError) : '응답 대기 중…';
-      else if (retry) msg = '재연결 중 · 이전 데이터 ' + Math.round(ageMs/1000) + '초 전' + (PC.lastError ? ' · ' + PC.lastError : '');
+      else if (retry) msg = (ageMs < PC_STALE_MS && !PC.lastError ? '연결 불안정 · 데이터 수신 중' : '재연결 중 · 이전 데이터 ' + Math.round(ageMs/1000) + '초 전') + (PC.lastError ? ' · ' + PC.lastError : '');
       else msg = '연결됨 · seq ' + (PC.metrics && PC.metrics.seq != null ? PC.metrics.seq : '-') + (PC.lastLatency != null ? ' · ' + PC.lastLatency + 'ms' : '')
         + (PC.metrics && PC.metrics.cpuTempSource && PC.metrics.cpuTempSource !== 'unavailable' ? ' · CPU온도 ' + PC.metrics.cpuTempSource.toUpperCase() : '');
       if (PC.lastFault) msg += ' · 최근 오류: ' + PC.lastFault + ' (' + Math.max(0, Math.round((performance.now()-PC.lastFaultAt)/1000)) + '초 전)';
+      if (PC.totalFailures || PC.recovered) msg += ' · 실패 ' + PC.totalFailures + '회 / 자동복구 ' + PC.recovered + '회' + (PC.recoveredCode ? ' (' + PC.recoveredCode + ')' : '');
       if (el.liveMsg.textContent !== msg) el.liveMsg.textContent = msg;
       el.liveMsg.classList.toggle('err', off || retry);
     }
@@ -1695,6 +1697,10 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
     PC.lastError = reason;
     PC.lastFault = reason;
     PC.lastFaultAt = performance.now();
+    PC.totalFailures++;
+    PC.faultTimes = PC.faultTimes.filter(function(t){ return PC.lastFaultAt-t <= 15000; });
+    PC.faultTimes.push(PC.lastFaultAt);
+    if (PC.faultTimes.length >= 2) PC.unstableUntil = PC.lastFaultAt + 10000;
   }
   function startPolling(){
     stopPolling();
@@ -1706,6 +1712,7 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
     PC.state = 'offline';
     PC.lastError = ''; PC.lastFault = ''; PC.lastFaultAt = 0;
     PC.lastLatency = null; PC.failures = 0; PC.started = performance.now();
+    PC.faultTimes = []; PC.totalFailures = 0; PC.recovered = 0; PC.recoveredCode = ''; PC.unstableUntil = 0;
     applyPcFx(); renderPc(); refreshMoodChip();
     PC.watch = setInterval(function(){
       var age = PC.lastFresh ? performance.now() - PC.lastFresh : performance.now() - PC.started;
@@ -1724,6 +1731,14 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
     if (status === 504 || code === 'pc_timeout') return 'PC 응답 시간 초과';
     if (code === 'pc_connection_refused') return 'PC 접속 거부 · 에이전트 실행/포트 확인';
     if (code === 'pc_dns') return 'PC 주소 확인 실패';
+    if (code === 'pc_reset') return 'PC 소켓 연결 끊김 (RESET)';
+    if (code === 'pc_eof') return 'PC가 응답 중 연결 종료 (EOF)';
+    if (code === 'pc_protocol') return 'PC HTTP 응답 오류 (PROTOCOL)';
+    if (code === 'pc_route') return 'PC까지 네트워크 경로 없음';
+    if (code === 'pc_tls') return 'PC TLS 인증/연결 오류';
+    if (code === 'pc_response') return 'PC 응답 데이터 오류';
+    if (code === 'pc_io') return 'PC 네트워크 I/O 오류';
+    if (code === 'pc_internal') return 'APK 프록시 내부 오류';
     if (code === 'pc_unreachable') return 'PC 네트워크 연결 실패';
     if (code === 'warming_up') return 'PC 측정 준비 중';
     if (status === 503) return 'PC 응답 일시 불가 (503)';
@@ -1771,12 +1786,18 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
         if (!res.ok) return res.json().catch(function(){return {};}).then(function(body){
           throw reasonError(pcHttpError(res.status, body && body.error));
         });
-        return res.json();
+        return res.json().then(function(m){
+          return { sample: m, retryCode: res.headers.get('X-DeskPet-Recovered') || '' };
+        });
       });
-      Promise.race([request, deadline]).then(function(m){
+      Promise.race([request, deadline]).then(function(result){
+        var m = result.sample;
         if (!PC.polling || gen !== PC.gen) return;
         if (!m || m.v !== 1 || typeof m.session_id !== 'string' || !Number.isFinite(m.seq) || m.seq < 0)
           throw reasonError('PC 응답 스키마 오류');
+        if (/^pc_(reset|eof|protocol|io|connection_refused)$/.test(result.retryCode)){
+          PC.recovered++; PC.recoveredCode = pcHttpError(503, result.retryCode);
+        }
         PC.lastLatency = Math.round(performance.now() - started);
         PC.delay = 1000; nextDelay = 1000;
         onLiveSample(m);
@@ -1798,6 +1819,7 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
     var next = nextPcState(PC.metrics, PC.state);
     if (next !== PC.candidate){ PC.candidate = next; PC.count = 1; PC.since = performance.now(); }
     else PC.count++;
+    if (PC.state === 'offline') PC.unstableUntil = 0;
     if (PC.state === 'offline' || (PC.count >= 3 && performance.now() - PC.since >= 1800)) setPcState(next);
     renderPc();
   }
@@ -3899,7 +3921,7 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
         pc: {
           panel: S.pc.panel, source: S.pc.source, state: PC.state, fx: pcFx(), active: pcActive(),
           polling: PC.polling, sim: clone(S.pc.sim), metrics: PC.metrics ? clone(PC.metrics) : null,
-          delay: PC.delay, lastError: PC.lastError, lastFault: PC.lastFault, latencyMs: PC.lastLatency, failures: PC.failures, chip: el.moodChip.textContent,
+          delay: PC.delay, lastError: PC.lastError, lastFault: PC.lastFault, latencyMs: PC.lastLatency, failures: PC.failures, totalFailures: PC.totalFailures, recovered: PC.recovered, chip: el.moodChip.textContent,
           conn: el.connChip ? el.connChip.getAttribute('data-conn') : '',
           stagePc: el.stage.getAttribute('data-pc'), screenPc: el.screen.getAttribute('data-pc'),
           liveUrl: S.pc.liveUrl

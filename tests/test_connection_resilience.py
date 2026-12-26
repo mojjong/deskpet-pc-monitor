@@ -14,6 +14,10 @@ MOCK = r"""
     if (!String(url).includes('/api/v1/metrics')) return original(url, opts);
     window.__calls++;
     const mode = window.__mode;
+    if (mode === 'alternating' && window.__calls % 2 === 0) return Promise.resolve(new Response('{"error":"pc_reset"}',{status:503}));
+    if (mode === 'recovered') return Promise.resolve(new Response(JSON.stringify({
+      v:1,session_id:session,seq:++seq,cpu:{usage_pct:20,temp_c:50},memory:{usage_pct:46},gpus:[],activity:{idle_s:0}
+    }),{status:200,headers:{'X-DeskPet-Recovered':'pc_eof'}}));
     if (mode === 'fail') return Promise.resolve(new Response('{"error":"pc_unreachable"}',{status:503}));
     if (mode === 'hung') return new Promise(() => {});
     if (mode === 'newsession') { session = 'restarted'; seq = 0; window.__mode = 'ok'; }
@@ -73,7 +77,21 @@ def main():
         page.evaluate("window.__mode='ok'; window.deskpet.kick()")
         advance(8000)
         expect('live')
-        print('PASS: slow response, network loss, offline, frozen seq, restart, timeout and recovery')
+        page.evaluate("window.__mode='alternating'")
+        advance(9000)
+        d = expect('retry')
+        assert 'RESET' in d['lastFault'] and d['totalFailures'] >= 2, d
+        # Repeated fast failures must not cause LIVE/RETRY to flicker.
+        for _ in range(6):
+            advance(500)
+            expect('retry')
+        page.evaluate("window.__mode='ok'")
+        advance(12000)
+        expect('live')
+        page.evaluate("window.__mode='recovered'")
+        advance(3000)
+        assert expect('live')['recovered'] >= 1
+        print('PASS: slow response, network loss, offline, frozen seq, restart, timeout, alternating errors and transport recovery')
         browser.close()
 
 if __name__ == '__main__':
