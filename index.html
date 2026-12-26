@@ -486,6 +486,8 @@ body.night .mode-switch button[aria-pressed="true"]{color:#1c0e04}
 .conn-chip[data-conn="live"] i{background:var(--accent); box-shadow:0 0 6px var(--accent)}
 .conn-chip[data-conn="sim"]{color:#ffc65c; border-color:rgba(255,198,92,.38)}
 .conn-chip[data-conn="sim"] i{background:#ffc65c; box-shadow:0 0 6px rgba(255,198,92,.7)}
+.conn-chip[data-conn="retry"]{color:#ffc65c; border-color:rgba(255,198,92,.45)}
+.conn-chip[data-conn="retry"] i{background:#ffc65c}
 .conn-chip[data-conn="offline"]{color:#ff8a6b; border-color:rgba(255,138,107,.45)}
 .conn-chip[data-conn="offline"] i{background:#ff8a6b; animation:pcBlink 1s steps(2) infinite}
 @keyframes pcBlink{50%{opacity:.12}}
@@ -1405,7 +1407,7 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
     seq: -1, session: null,
     delay: 1000, timer: 0, abort: null, polling: false,
     gen: 0, busy: false, kick: false,
-    lastError: '',
+    lastError: '', lastFault: '', lastFaultAt: 0, lastLatency: null, failures: 0, started: 0,
     lastSweatAt: -1e9, lastTurboAt: -1e9,
     watch: 0
   };
@@ -1586,9 +1588,13 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
     var sim = S.pc.source === 'sim';
     var off = PC.state === 'offline';
     var m = off ? null : PC.metrics;
+    var ageMs = PC.lastFresh ? Math.max(0, performance.now() - PC.lastFresh) : Infinity;
+    var retry = !sim && !off && (PC.failures > 0 || ageMs >= PC_STALE_MS);
+    var conn = sim ? 'sim' : (off ? 'offline' : (retry ? 'retry' : 'live'));
+    var label = conn.toUpperCase();
     if (el.connChip){
-      el.connChip.setAttribute('data-conn', sim ? 'sim' : (off ? 'offline' : 'live'));
-      el.connLabel.textContent = sim ? 'SIM' : (off ? 'OFFLINE' : 'LIVE');
+      el.connChip.setAttribute('data-conn', conn);
+      el.connLabel.textContent = label;
     }
     setPcCard('pcCardCpu', 'pcCpuVal', 'pcCpuTempVal', 'pcCpuFill', m ? m.cpu : null, m ? m.cpuTemp : null, 80);
     setPcCard('pcCardGpu', 'pcGpuVal', 'pcGpuTempVal', 'pcGpuFill', m ? m.gpu : null, m ? m.gpuTemp : null, 80);
@@ -1607,23 +1613,28 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
       var up = '대기';
       if (sim) up = '실시간';
       else if (PC.lastFresh){
-        var age = Date.now() - PC.lastFresh;
+        var age = ageMs;
         up = age < 1600 ? '방금' : Math.max(1, Math.round(age / 1000)) + '초 전';
       }
       el.pcUpdate.textContent = up;
     }
-    if (el.pcStamp) el.pcStamp.textContent = sim ? 'SIM' : (off ? 'OFFLINE' : 'LIVE');
+    if (el.pcStamp) el.pcStamp.textContent = label;
     if (el.liveMsg && !sim){
       var msg = '';
-      if (PC.state === 'offline') msg = PC.lastError ? ('연결 안 됨 · ' + PC.lastError) : (liveToken() ? '응답 대기 중…' : '토큰이 필요합니다');
-      else msg = '연결됨 · seq ' + (PC.metrics && PC.metrics.seq != null ? PC.metrics.seq : '-')
+      if (off) msg = PC.lastError ? ('연결 안 됨 · ' + PC.lastError) : '응답 대기 중…';
+      else if (retry) msg = '재연결 중 · 이전 데이터 ' + Math.round(ageMs/1000) + '초 전' + (PC.lastError ? ' · ' + PC.lastError : '');
+      else msg = '연결됨 · seq ' + (PC.metrics && PC.metrics.seq != null ? PC.metrics.seq : '-') + (PC.lastLatency != null ? ' · ' + PC.lastLatency + 'ms' : '')
         + (PC.metrics && PC.metrics.cpuTempSource && PC.metrics.cpuTempSource !== 'unavailable' ? ' · CPU온도 ' + PC.metrics.cpuTempSource.toUpperCase() : '');
+      if (PC.lastFault) msg += ' · 최근 오류: ' + PC.lastFault + ' (' + Math.max(0, Math.round((performance.now()-PC.lastFaultAt)/1000)) + '초 전)';
       if (el.liveMsg.textContent !== msg) el.liveMsg.textContent = msg;
-      el.liveMsg.classList.toggle('err', PC.state === 'offline');
+      el.liveMsg.classList.toggle('err', off || retry);
     }
   }
 
   /* ---------- LIVE polling (protocol: deskpet_agent.py) ---------- */
+  // Distinguish stale data/retrying from a sustained outage. Native proxy has a
+  // 5s total request deadline; JS leaves 1.5s for the WebView bridge.
+  var PC_REQUEST_TIMEOUT_MS = 6500, PC_STALE_MS = 5000, PC_OFFLINE_MS = 15000;
   function liveToken(){
     var t = '';
     if (el.inLiveToken) t = String(el.inLiveToken.value || '').trim();
@@ -1673,13 +1684,17 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
     if (PC.watch){ clearInterval(PC.watch); PC.watch = 0; }
     if (PC.abort){ try { PC.abort.abort(); } catch (e){} PC.abort = null; }
   }
-  // Wake the screen / Tailscale reconnect: drop any backoff and retry immediately (~1s).
   function kickPolling(){
     if (S.pc.source !== 'live' || !PC.polling) return;
     PC.delay = 1000;
     if (PC.timer){ clearTimeout(PC.timer); PC.timer = 0; }
     if (PC.busy){ PC.kick = true; return; }
     pollOnce();
+  }
+  function recordPcFault(reason){
+    PC.lastError = reason;
+    PC.lastFault = reason;
+    PC.lastFaultAt = performance.now();
   }
   function startPolling(){
     stopPolling();
@@ -1689,10 +1704,13 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
     PC.candidate = ''; PC.count = 0;
     PC.metrics = null;
     PC.state = 'offline';
-    PC.lastError = '';
+    PC.lastError = ''; PC.lastFault = ''; PC.lastFaultAt = 0;
+    PC.lastLatency = null; PC.failures = 0; PC.started = performance.now();
     applyPcFx(); renderPc(); refreshMoodChip();
     PC.watch = setInterval(function(){
-      if (PC.polling && PC.lastFresh && Date.now() - PC.lastFresh >= 5000 && PC.state !== 'offline'){
+      var age = PC.lastFresh ? performance.now() - PC.lastFresh : performance.now() - PC.started;
+      if (PC.polling && age >= PC_OFFLINE_MS && PC.state !== 'offline'){
+        if (!PC.lastError) recordPcFault('PC 측정 데이터 갱신 지연');
         PC.state = 'offline'; PC.candidate = ''; PC.count = 0;
         applyPcFx(); refreshMoodChip();
       }
@@ -1700,17 +1718,24 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
     }, 500);
     pollOnce();
   }
+  function pcHttpError(status, code){
+    if (code === 'not_paired') return '페어링 필요';
+    if (status === 401) return '인증 실패 · 페어링 확인';
+    if (status === 504 || code === 'pc_timeout') return 'PC 응답 시간 초과';
+    if (code === 'pc_connection_refused') return 'PC 접속 거부 · 에이전트 실행/포트 확인';
+    if (code === 'pc_dns') return 'PC 주소 확인 실패';
+    if (code === 'pc_unreachable') return 'PC 네트워크 연결 실패';
+    if (code === 'warming_up') return 'PC 측정 준비 중';
+    if (status === 503) return 'PC 응답 일시 불가 (503)';
+    return 'HTTP ' + status;
+  }
   function pollOnce(){
-    if (!PC.polling) return;
-    var gen = PC.gen;
+    if (!PC.polling || PC.busy) return;
+    var gen = PC.gen, started = performance.now();
     PC.busy = true;
     var token = liveToken();
     var ctrl = null, to = 0;
-    try {
-      ctrl = new AbortController();
-      PC.abort = ctrl;
-      to = setTimeout(function(){ try { ctrl.abort(); } catch (e){} }, 2000);
-    } catch (e){ ctrl = null; }
+    try { ctrl = new AbortController(); PC.abort = ctrl; } catch (e){}
     var opts = { cache: 'no-store' };
     if (token) opts.headers = { 'Authorization': 'Bearer ' + token };
     if (ctrl) opts.signal = ctrl.signal;
@@ -1718,48 +1743,62 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
     var done = function(){
       if (to) clearTimeout(to);
       if (gen !== PC.gen) return;
-      PC.abort = null;
-      PC.busy = false;
+      PC.abort = null; PC.busy = false;
       if (!PC.polling) return;
       var d = nextDelay;
-      if (PC.kick){ PC.kick = false; PC.delay = 1000; d = 1000; }
+      if (PC.kick){ PC.kick = false; PC.delay = 1000; d = 250; }
       PC.timer = setTimeout(pollOnce, d);
     };
-    try {
-      fetch(liveEndpoint(), opts).then(function(res){
-        if (!res.ok) throw new Error('HTTP ' + res.status + (res.status === 401 ? ' · 토큰 확인' : (res.status === 503 ? ' · 준비 중' : '')));
-        return res.json();
-      }).then(function(m){
-        if (!PC.polling || gen !== PC.gen) return;
-        if (!m || m.v !== 1) throw new Error('지원하지 않는 스키마');
-        PC.delay = 1000; nextDelay = 1000;
-        onLiveSample(m);
-      }).catch(function(err){
-        if (!PC.polling || gen !== PC.gen) return;
-        PC.lastError = (err && err.name === 'AbortError') ? '2초 응답 없음' : String((err && err.message) || err);
-        PC.delay = Math.min(PC.delay * 2, 10000);
-        nextDelay = PC.delay;
-        renderPc();
-      }).then(done, done);
-    } catch (err){
-      PC.lastError = String((err && err.message) || err);
-      PC.delay = Math.min(PC.delay * 2, 10000);
+    function failed(err){
+      if (!PC.polling || gen !== PC.gen) return;
+      var reason = err && err.deskpetReason ? err.deskpetReason :
+        (err && err.name === 'AbortError' ? '응답 시간 초과 (6.5초)' : '네트워크 요청 실패');
+      recordPcFault(reason);
+      PC.failures++;
+      PC.delay = Math.min(4000, 750 * Math.pow(2, Math.min(PC.failures-1,3)));
       nextDelay = PC.delay;
       renderPc();
-      done();
     }
+    function reasonError(reason){ var err = new Error(reason); err.deskpetReason = reason; return err; }
+    try {
+      var deadline = new Promise(function(_, reject){
+        to = setTimeout(function(){
+          reject(reasonError('응답 시간 초과 (6.5초)'));
+          if (ctrl) { try { ctrl.abort(); } catch(e){} }
+        }, PC_REQUEST_TIMEOUT_MS);
+      });
+      var request = fetch(liveEndpoint(), opts).then(function(res){
+        if (!res.ok) return res.json().catch(function(){return {};}).then(function(body){
+          throw reasonError(pcHttpError(res.status, body && body.error));
+        });
+        return res.json();
+      });
+      Promise.race([request, deadline]).then(function(m){
+        if (!PC.polling || gen !== PC.gen) return;
+        if (!m || m.v !== 1 || typeof m.session_id !== 'string' || !Number.isFinite(m.seq) || m.seq < 0)
+          throw reasonError('PC 응답 스키마 오류');
+        PC.lastLatency = Math.round(performance.now() - started);
+        PC.delay = 1000; nextDelay = 1000;
+        onLiveSample(m);
+      }).catch(failed).then(done, done);
+    } catch (err){ failed(err); done(); }
   }
   function onLiveSample(m){
     if (PC.session !== m.session_id){ PC.session = m.session_id; PC.seq = -1; PC.candidate = ''; PC.count = 0; }
-    if (m.seq === PC.seq) return;
+    if (m.seq <= PC.seq){
+      if (PC.lastFresh && performance.now() - PC.lastFresh >= PC_STALE_MS && PC.lastError !== 'PC 측정 데이터 갱신 지연'){
+        recordPcFault('PC 측정 데이터 갱신 지연');
+      }
+      return;
+    }
     PC.seq = m.seq;
-    PC.lastFresh = Date.now();
-    PC.lastError = '';
+    PC.lastFresh = performance.now();
+    PC.lastError = ''; PC.failures = 0;
     PC.metrics = normMetrics(m);
     var next = nextPcState(PC.metrics, PC.state);
-    if (next !== PC.candidate){ PC.candidate = next; PC.count = 1; PC.since = Date.now(); }
+    if (next !== PC.candidate){ PC.candidate = next; PC.count = 1; PC.since = performance.now(); }
     else PC.count++;
-    if (PC.state === 'offline' || (PC.count >= 3 && Date.now() - PC.since >= 1800)) setPcState(next);
+    if (PC.state === 'offline' || (PC.count >= 3 && performance.now() - PC.since >= 1800)) setPcState(next);
     renderPc();
   }
   function refreshSim(){
@@ -3860,7 +3899,7 @@ body.night .conn-chip[data-conn="offline"] i{animation:none}
         pc: {
           panel: S.pc.panel, source: S.pc.source, state: PC.state, fx: pcFx(), active: pcActive(),
           polling: PC.polling, sim: clone(S.pc.sim), metrics: PC.metrics ? clone(PC.metrics) : null,
-          delay: PC.delay, lastError: PC.lastError, chip: el.moodChip.textContent,
+          delay: PC.delay, lastError: PC.lastError, lastFault: PC.lastFault, latencyMs: PC.lastLatency, failures: PC.failures, chip: el.moodChip.textContent,
           conn: el.connChip ? el.connChip.getAttribute('data-conn') : '',
           stagePc: el.stage.getAttribute('data-pc'), screenPc: el.screen.getAttribute('data-pc'),
           liveUrl: S.pc.liveUrl

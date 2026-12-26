@@ -26,6 +26,8 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Check native layout at phone landscape sizes
         run: python tests/test_native_layout.py
+      - name: Check live connection recovery
+        run: python tests/test_connection_resilience.py
 
   android:
     runs-on: ubuntu-latest

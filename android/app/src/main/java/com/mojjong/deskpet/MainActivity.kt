@@ -71,10 +71,10 @@ class MainActivity : Activity() {
     private var picker: ValueCallback<Array<Uri>>? = null
     private val worker = Executors.newSingleThreadExecutor()
     private val http = OkHttpClient.Builder()
-        .connectTimeout(2, TimeUnit.SECONDS)
-        .readTimeout(2, TimeUnit.SECONDS)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
         .writeTimeout(3, TimeUnit.SECONDS)
-        .callTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(5, TimeUnit.SECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
@@ -362,7 +362,15 @@ class MainActivity : Activity() {
                 WebResourceResponse("application/json", "UTF-8", code, "PC response",
                     mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(bytes))
             }
-        } catch (_: Exception) { reply(503, """{"error":"pc_unreachable"}""") }
+        } catch (_: java.io.InterruptedIOException) {
+            reply(504, """{"error":"pc_timeout"}""")
+        } catch (_: java.net.ConnectException) {
+            reply(503, """{"error":"pc_connection_refused"}""")
+        } catch (_: java.net.UnknownHostException) {
+            reply(503, """{"error":"pc_dns"}""")
+        } catch (_: Exception) {
+            reply(503, """{"error":"pc_unreachable"}""")
+        }
     }
 
     private fun readLimited(body: ResponseBody?): ByteArray {
