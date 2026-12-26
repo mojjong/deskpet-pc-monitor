@@ -165,7 +165,7 @@ def start_process(exe, args, cwd):
     env=os.environ.copy()
     env["PYINSTALLER_RESET_ENVIRONMENT"]="1"
     return subprocess.Popen([str(exe),*args], cwd=cwd, env=env,
-                            creationflags=getattr(subprocess,"CREATE_NEW_CONSOLE",0))
+                            creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
 
 def launch_update(staged, envelope, data_dir, original_args):
     target=Path(sys.executable).resolve()
@@ -252,4 +252,5 @@ def apply_update(plan_path):
         raise
     finally:
         if temp: temp.unlink(missing_ok=True)
+
 

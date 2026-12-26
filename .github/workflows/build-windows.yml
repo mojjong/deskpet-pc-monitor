@@ -65,12 +65,18 @@ jobs:
       - name: Test login startup registration
         run: python tests/test_startup.py
       - name: Build standalone EXE
-        run: python -m PyInstaller --noconfirm --clean --onefile --console --hidden-import pystray._win32 --name DeskPetAgent --icon build/DeskPetAgent.ico --add-data "index.html:." --add-data "build/sensors:sensors" deskpet_agent.py
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --hidden-import pystray._win32 --name DeskPetAgent --icon build/DeskPetAgent.ico --add-data "index.html:." --add-data "build/sensors:sensors" deskpet_agent.py
       - name: Enforce signed updater size limit
         shell: pwsh
         run: if ((Get-Item dist/DeskPetAgent.exe).Length -gt 100MB) { throw "EXE exceeds existing updater limit" }
       - name: Verify embedded helper inside EXE
-        run: dist/DeskPetAgent.exe --sensor-self-test --strict
+        shell: pwsh
+        run: |
+          $log=Join-Path $env:RUNNER_TEMP "deskpet-sensor-test.txt"
+          $proc=Start-Process -FilePath (Resolve-Path dist/DeskPetAgent.exe) -ArgumentList @('--sensor-self-test','--strict','--diagnostic-output', ('"'+$log+'"')) -Wait -PassThru
+          Get-Content $log
+          if ($proc.ExitCode -ne 0) { exit $proc.ExitCode }
+          if ((Get-Content $log | Select-String 'Embedded sensor helper verified:').Count -ne 2) { throw "Missing helper diagnostics" }
       - name: Verify packaged EXE
         run: python tests/smoke_test.py --exe dist/DeskPetAgent.exe
       - name: Verify tray startup and server lifecycle
@@ -88,5 +94,6 @@ jobs:
             dist/DeskPetAgent.exe
             dist/DeskPetAgent.exe.sha256
           if-no-files-found: error
+
 
 

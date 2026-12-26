@@ -10,8 +10,8 @@ android {
         applicationId = "com.mojjong.deskpet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 518
-        versionName = "0.5.0-beta.18"
+        versionCode = 519
+        versionName = "0.5.0-beta.19"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -34,4 +34,5 @@ val syncDeskPetHtml by tasks.registering(Copy::class) {
     into("src/main/assets")
 }
 tasks.named("preBuild") { dependsOn(syncDeskPetHtml) }
+
 

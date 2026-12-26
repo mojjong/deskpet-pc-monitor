@@ -28,7 +28,7 @@ def set_console(show):
         if show or count<=2:
             ctypes.windll.user32.ShowWindow(hwnd,5 if show else 0)
 
-def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None, sampler=None):
+def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None, sampler=None, *, hidden=False, instance=None, connection_urls=(), paired_count=lambda:0):
     import tkinter as tk
     from tkinter import ttk, messagebox
     import pystray
@@ -36,10 +36,13 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None,
     from deskpet_icon import make_icon
     from deskpet_startup import get_startup, set_startup, initialize_startup
     import qrcode
+    from deskpet_window import build_dashboard, BG, PANEL, TEXT, MUTED, FONT
+    from deskpet_desktop import LOG
     from deskpet_update import VERSION, SIGNER_SHA256, fetch_update, launch_update
 
     root=tk.Tk()
     root.withdraw()
+    root_photo=ImageTk.PhotoImage(make_icon(44), master=root)
     events=queue.Queue()
     settings=Path(data_dir)/"agent-settings.json"
     settings.parent.mkdir(parents=True,exist_ok=True)
@@ -62,6 +65,7 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None,
     permission_marker=Path(data_dir)/'sensor-permission-prompted-v1'
     driver_marker=Path(data_dir)/'sensor-driver-prompted'
     qr_window=None
+    log_window=None
     exiting=False
 
     def post(fn):
@@ -105,6 +109,35 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None,
         icon.stop()
         root.quit()
 
+    def show_dashboard():
+        root.deiconify()
+        root.lift()
+        root.focus_force()
+
+    def hide_dashboard():
+        if qr_window is not None and qr_window.winfo_exists(): qr_window.destroy()
+        if log_window is not None and log_window.winfo_exists(): log_window.destroy()
+        root.withdraw()
+
+    def show_logs():
+        nonlocal log_window
+        if log_window is not None and log_window.winfo_exists():
+            log_window.lift()
+            return
+        log_window=tk.Toplevel(root)
+        log_window.title("DeskPet · 진단 로그")
+        log_window.geometry("720x400")
+        output=tk.Text(log_window,bg=BG,fg=TEXT,font=("Consolas",10),wrap="word")
+        output.pack(fill="both",expand=True,padx=8,pady=8)
+        def refresh_log():
+            output.configure(state="normal")
+            output.delete("1.0","end")
+            output.insert("1.0",LOG.snapshot() or "아직 기록된 로그가 없습니다.")
+            output.configure(state="disabled")
+            output.see("end")
+        ttk.Button(log_window,text="새로 고침",command=refresh_log).pack(pady=(0,8))
+        refresh_log()
+
     def show_pair():
         nonlocal qr_window
         if qr_window is not None and qr_window.winfo_exists():
@@ -114,9 +147,12 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None,
         win=tk.Toplevel(root)
         qr_window=win
         win.title("DeskPet · PC 연결")
+        win.transient(root)
+        win.configure(bg=BG)
+        win.iconphoto(True,root_photo)
         win.resizable(False,False)
-        tk.Label(win,text="DeskPet 앱 → PC 연결 설정 → QR 스캔").pack(padx=16,pady=(12,4))
-        tk.Label(win,text="일회용 페어링 코드는 발급 후 5분간 유효합니다.").pack(padx=16,pady=4)
+        tk.Label(win,text="DeskPet 앱 → PC 연결 설정 → QR 스캔",bg=BG,fg=TEXT,font=(FONT,11,"bold")).pack(padx=16,pady=(12,4))
+        tk.Label(win,text="일회용 페어링 코드는 발급 후 5분간 유효합니다.",bg=BG,fg=MUTED,font=(FONT,10)).pack(padx=16,pady=4)
         selected=tk.StringVar(value=urls[0])
         picker=ttk.Combobox(win,textvariable=selected,values=urls,state="readonly",width=48)
         picker.pack(padx=16,pady=6)
@@ -282,11 +318,33 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None,
         else:
             messagebox.showinfo("DeskPet", "라이선스는 GitHub 저장소 sensor/licenses에서 확인하세요.")
 
+    connection = "\n".join(f"{label}  {url}" for label,url in connection_urls if label in ("Tailscale","LAN")) or "\n".join(url for _,url in connection_urls[:1])
+    # Limit the dashboard to two addresses; the QR selector lists all adapters.
+    connection="\n".join(connection.splitlines()[:2])
+    dashboard=build_dashboard(root,VERSION,root_photo,show_pair=show_pair,check_update=lambda:check(True),
+        toggle_auto=toggle,toggle_startup=toggle_startup,setup_permission=lambda:setup_permission(True),
+        setup_driver=lambda:setup_driver(True),remove_permission=lambda:setup_permission(True,True),
+        show_logs=show_logs,quit_agent=quit_agent,hide=hide_dashboard,can_update=can_update,can_startup=can_startup)
+    def refresh_dashboard():
+        if exiting: return
+        if root.state()!="withdrawn":
+            source=getattr(sampler,"cpu_temp_source","unavailable")
+            state=getattr(sampler,"sensor_status","waiting")
+            if source=="embedded_lhm": detail="내장 CPU 센서 · 정상 측정 중"
+            elif source in ("lhm","wmi","psutil"): detail=f"{source.upper()} · 측정 중"
+            elif state=="permission_required": detail="최초 1회 CPU 온도 권한 설정 필요"
+            elif state=="driver_missing": detail="PawnIO 드라이버 설치 필요"
+            else: detail="측정 대기 / 사용 불가"
+            dashboard(sampler.snapshot() if sampler else None,connection=connection,paired=paired_count(),
+                      auto=auto,startup=startup,sensor=detail,busy=busy)
+        root.after(1000,refresh_dashboard)
+
     img=make_icon(64)
     def item(label,fn,**kw):
         return pystray.MenuItem(label,lambda *_:post(fn),**kw)
     icon=pystray.Icon("DeskPetAgent",img,f"DeskPet Agent {VERSION}",
-        pystray.Menu(item("PC 연결 / QR",show_pair,default=True),
+        pystray.Menu(item("관리 화면 열기",show_dashboard,default=True),
+                     item("PC 연결 / QR",lambda:(show_dashboard(),show_pair())),
                      item("지금 업데이트 확인",lambda:check(True),enabled=can_update),
                      item("자동 업데이트",toggle,checked=lambda _: auto,enabled=can_update),
                      item("Windows 로그인 시 자동 실행",toggle_startup,checked=lambda _: startup,enabled=can_startup),
@@ -294,8 +352,7 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None,
                      item("CPU 온도 권한 설정",lambda:setup_permission(True),enabled=can_startup),
                      item("CPU 온도 자동 수집 해제",lambda:setup_permission(True,True),enabled=can_startup),
                      item("센서 오픈소스 라이선스",show_sensor_licenses),
-                     item("콘솔 보기",lambda:set_console(True)),
-                     item("콘솔 숨기기",lambda:set_console(False)),
+                     item("진단 로그",lambda:(show_dashboard(),show_logs())),
                      item("종료",quit_agent)))
     def drain():
         if exiting:return
@@ -305,6 +362,8 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None,
                 try: fn()
                 except Exception as exc: notify(str(exc))
         except queue.Empty: pass
+        if instance and instance.requested():
+            show_dashboard()
         if not exiting: root.after(120,drain)
     def scheduled():
         if exiting:return
@@ -313,7 +372,9 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None,
     def ready(tray):
         tray.visible=True
         def finish():
-            set_console(False)
+            if not hidden: show_dashboard()
+            else: root.withdraw()
+            refresh_dashboard()
             if health_file: Path(health_file).write_text("ready",encoding="utf-8")
             root.after(15000,scheduled)
             root.after(15000,check_driver)
@@ -325,4 +386,5 @@ def run_tray(data_dir, stop, server, pair_urls, original_args, health_file=None,
     finally:
         icon.stop()
         root.destroy()
+
 

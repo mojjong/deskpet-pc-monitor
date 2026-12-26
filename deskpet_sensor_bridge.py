@@ -167,6 +167,8 @@ def setup_bridge(remove=False):
     if len(outer) > 29000:
         raise RuntimeError("센서 설정 명령이 너무 큽니다.")
     result = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-Command", outer],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=180)
     if result.returncode:
         raise RuntimeError("센서 권한 설정 실패 또는 관리자 승인 취소 (동일한 관리자 계정 필요)")
+

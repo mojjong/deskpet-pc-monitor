@@ -9,7 +9,7 @@ from deskpet_startup import get_startup,set_startup,startup_command
 class StartupTest(unittest.TestCase):
     def test_quoted_path(self):
         path=Path("Folder With Spaces")/"DeskPetAgent.exe"
-        self.assertEqual(startup_command(path),'"'+str(path.resolve())+'"')
+        self.assertEqual(startup_command(path),'"'+str(path.resolve())+'" --hidden')
 
     @unittest.skipUnless(os.name=="nt","Windows registry only")
     def test_registry_roundtrip_isolated(self):
@@ -27,3 +27,4 @@ class StartupTest(unittest.TestCase):
             except FileNotFoundError: pass
 
 if __name__=="__main__": unittest.main()
+

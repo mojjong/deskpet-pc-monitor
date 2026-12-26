@@ -217,7 +217,8 @@ def install_driver():
                   "if ((Get-AuthenticodeSignature -LiteralPath $p).Status -ne 'Valid') { exit 3 }; " \
                   "$r=Start-Process -FilePath $p -Verb RunAs -Wait -PassThru; exit $r.ExitCode"
         result = subprocess.run([str(ps), "-NoProfile", "-NonInteractive", "-Command", command],
-            env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=600)
+            env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=600)
         if result.returncode != 0 or driver_installed() is not True:
             raise RuntimeError("공식 드라이버 설치를 완료하지 못했습니다 (취소/서명/설치 상태 확인).")
+
 

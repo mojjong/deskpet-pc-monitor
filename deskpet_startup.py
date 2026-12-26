@@ -10,7 +10,7 @@ def startup_command(executable):
     path = str(Path(executable).resolve())
     if '"' in path:
         raise ValueError("Invalid executable path")
-    return '"' + path + '"'
+    return '"' + path + '" --hidden'
 
 
 def get_startup(key_path=RUN_KEY, value=VALUE):
@@ -47,3 +47,4 @@ def initialize_startup(executable, data_dir):
         # Repair the entry when an enabled installation is moved.
         set_startup(True, executable)
     return get_startup() is not None
+

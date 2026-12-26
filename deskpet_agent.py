@@ -29,6 +29,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -36,6 +37,7 @@ from urllib.parse import urlsplit
 
 import psutil
 from deskpet_sensors import SensorReader, needs_driver, driver_installed, helper_paths, parse_reading
+from deskpet_desktop import LOG, init_output, WindowsInstance
 
 # LibreHardwareMonitor Remote Web Server: bind it to 127.0.0.1:8085 (loopback only, no auth on that port).
 DEFAULT_LHM_URL = "http://127.0.0.1:8085/data.json"
@@ -689,7 +691,7 @@ class Sampler:
             return self.latest
 
 
-def main():
+def main(diagnostic_output=False):
     if sys.argv[1:] in (["--sensor-self-test"], ["--sensor-self-test", "--strict"]):
         helpers = helper_paths()
         if not helpers:
@@ -700,8 +702,10 @@ def main():
             runtime = ".NET Framework" if helper.parent.name == "framework" else ".NET 8"
             print(f"--- {runtime} ---", flush=True)
             try:
-                subprocess.run([str(helper), "--self-test"], check=True, cwd=str(helper.parent), timeout=20,
-                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                check = subprocess.run([str(helper), "--self-test"], check=True, cwd=str(helper.parent), timeout=20,
+                                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                print(check.stdout.strip(), flush=True)
                 result = subprocess.run([str(helper), "--diagnose"], capture_output=True, text=True,
                                         encoding="utf-8", errors="replace", check=True, cwd=str(helper.parent), timeout=30,
                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -719,9 +723,7 @@ def main():
             raise SystemExit("Embedded sensor helper check failed")
         return
     if len(sys.argv) == 3 and sys.argv[1] == "--apply-update":
-        from deskpet_tray import set_console
         from deskpet_update import apply_update
-        set_console(False)
         apply_update(sys.argv[2])
         return
     parser = argparse.ArgumentParser(description=__doc__)
@@ -746,6 +748,7 @@ def main():
     parser.add_argument("--revoke-devices", action="store_true",
                         help="Remove all paired devices from devices.json and exit")
     parser.add_argument("--console", action="store_true", help="Run using the console instead of the system tray")
+    parser.add_argument("--hidden", action="store_true", help="Start in the notification area")
     parser.add_argument("--update-health-file", type=Path, default=None, help=argparse.SUPPRESS)
     args = parser.parse_args()
     data_dir = Path(args.data_dir) if args.data_dir else default_data_dir()
@@ -764,6 +767,14 @@ def main():
         print(f"Revoked {removed} device(s). {devices_file(data_dir)} cleared.", flush=True)
         return
 
+    gui_mode = os.name == "nt" and getattr(sys, "frozen", False) and not args.console
+    instance = WindowsInstance(data_dir) if gui_mode else None
+    if instance and instance.existing:
+        if not args.hidden:
+            instance.activate()
+        instance.close()
+        return
+    show_cli = not gui_mode or diagnostic_output
     page = read_page(args.html)
     session_token = secrets.token_urlsafe(24)
     expected = ("Bearer " + session_token).encode("ascii")
@@ -884,11 +895,11 @@ def main():
         url = make_url(address)
         urls.append((address, url))
         iface = iface_by_addr.get(address, "")
-        print(f"[{ip_label(address, iface)}] {url}", flush=True)
+        print(f"[{ip_label(address, iface)}] {url if show_cli else url.split('#',1)[0]}", flush=True)
 
-    if pair_code:
+    if show_cli and pair_code:
         print(f"Pair code: {pair_code}  (single-use, valid {PAIR_TTL_SECONDS // 60} min)", flush=True)
-    if args.new_pair and pair_code:
+    if show_cli and args.new_pair and pair_code:
         print(f"[--new-pair] Forced a fresh pairing code: {pair_code}", flush=True)
     if not args.no_auth:
         print(f"Paired devices: {len(load_devices(data_dir))}  ({devices_file(data_dir)})", flush=True)
@@ -899,7 +910,7 @@ def main():
         qr_url = next((u for a, u in urls if a == qr_ip), None) or make_url(qr_ip)
     else:
         qr_url = next((u for a, u in urls if a != "127.0.0.1"), None)
-    if qr_url:
+    if qr_url and show_cli:
         try:
             import qrcode
             qr = qrcode.QRCode(border=1)
@@ -910,7 +921,9 @@ def main():
             qr.print_ascii(invert=True)
         except ImportError:
             print(f"\nQR encodes: {qr_url}  (pip install qrcode to draw the QR)", flush=True)
-    if args.no_auth:
+    if not show_cli:
+        print("서버 실행 중 · QR은 PC 연결 메뉴에서 발급합니다.", flush=True)
+    elif args.no_auth:
         print("Ctrl+C to stop. (--no-auth: 개발·테스트 전용 / DEV-TEST ONLY — trusted LAN/Tailscale only!)", flush=True)
     elif legacy_token:
         print("Ctrl+C to stop. (--legacy-token: v3 #token= URL — token changes each restart)", flush=True)
@@ -936,19 +949,14 @@ def main():
         return [make_url(a) for a in dict.fromkeys(current)]
 
     try:
-        if os.name == "nt" and getattr(sys, "frozen", False) and not args.console:
-            from deskpet_tray import run_tray, set_console
+        if gui_mode:
+            from deskpet_tray import run_tray
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                run_tray(data_dir, stop, server, pair_urls, sys.argv[1:], args.update_health_file, sampler)
-            except Exception as exc:
-                set_console(True)
-                print("Tray unavailable:", exc, flush=True)
-                print("Server is running in console mode. Ctrl+C to stop.", flush=True)
-                if args.update_health_file:
-                    raise
-                thread.join()
+                run_tray(data_dir, stop, server, pair_urls, sys.argv[1:], args.update_health_file, sampler,
+                         hidden=args.hidden, instance=instance, connection_urls=[(ip_label(a, iface_by_addr.get(a,"")), u.split("#",1)[0]) for a,u in urls],
+                         paired_count=lambda:len(load_devices(data_dir)))
             finally:
                 server.shutdown()
         else:
@@ -961,8 +969,26 @@ def main():
         stop.set()
         sampler.sensor_reader.close()
         server.server_close()
+        if instance:
+            instance.close()
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        diagnostic_output = init_output(sys.argv)
+        main(diagnostic_output)
+    except Exception as exc:
+        traceback.print_exc()
+        if os.name == "nt" and getattr(sys, "frozen", False) and not any(a in sys.argv for a in ("--console", "--sensor-self-test", "--apply-update")):
+            try:
+                import tkinter as tk
+                from tkinter import messagebox
+                error_root=tk.Tk()
+                error_root.withdraw()
+                messagebox.showerror("DeskPet Agent", "프로그램을 시작하지 못했습니다.\n"+str(exc),parent=error_root)
+                error_root.destroy()
+            except Exception:
+                pass
+        raise SystemExit(1)
+
 
